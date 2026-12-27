@@ -996,7 +996,9 @@ export default function ChatPage() {
       formData.append("file", file);
       if (chatId) formData.append("chatId", chatId);
 
-      const res = await api.post("/documents", formData);
+      const res = await api.post("/documents", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
       const uploaded = res.data?.data as UploadedDocument | undefined;
       if (uploaded) {
         setDocuments((prev) => [uploaded, ...prev.filter((doc) => doc._id !== uploaded._id)]);
