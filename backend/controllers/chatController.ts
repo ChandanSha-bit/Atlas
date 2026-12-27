@@ -492,9 +492,22 @@ export const saveImageMessage = async (req: Request, res: Response) => {
   try {
     const { prompt, imageUrl, chatId } = req.body;
 
-    const chat = await Chat.findById(chatId);
-    if (!chat || chat.user.toString() !== req.user!.id) {
-      return res.status(404).json({ success: false, message: 'Chat not found' });
+    if (!prompt || !imageUrl) {
+      return res.status(400).json({ success: false, message: 'Prompt and imageUrl are required.' });
+    }
+
+    let chat;
+    if (chatId) {
+      chat = await Chat.findById(chatId);
+      if (!chat || chat.user.toString() !== req.user!.id) {
+        return res.status(404).json({ success: false, message: 'Chat not found' });
+      }
+    } else {
+      chat = await Chat.create({
+        user: req.user!._id,
+        title: prompt.length > 60 ? prompt.slice(0, 57) + '...' : prompt,
+        messages: [],
+      });
     }
 
     chat.messages.push({ role: 'user', content: prompt });
@@ -502,7 +515,8 @@ export const saveImageMessage = async (req: Request, res: Response) => {
     chat.lastActive = new Date();
     await chat.save();
 
-    await delCache(`chat:${req.user!.id}:${chatId}`);
+    await clearPattern(`chats:${req.user!.id}:*`);
+    await delCache(`chat:${req.user!.id}:${chat._id}`);
 
     res.status(200).json({ success: true, data: chat });
   } catch (error: any) {

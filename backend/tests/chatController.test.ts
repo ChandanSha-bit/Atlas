@@ -55,9 +55,10 @@ let streamMessage: typeof import('../controllers/chatController').streamMessage;
 let getChatById: typeof import('../controllers/chatController').getChatById;
 let getChatOptions: typeof import('../controllers/chatController').getChatOptions;
 let updateChatSettings: typeof import('../controllers/chatController').updateChatSettings;
+let saveImageMessage: typeof import('../controllers/chatController').saveImageMessage;
 
 beforeAll(async () => {
-  ({ sendMessage, streamMessage, getChatById, getChatOptions, updateChatSettings } = await import('../controllers/chatController'));
+  ({ sendMessage, streamMessage, getChatById, getChatOptions, updateChatSettings, saveImageMessage } = await import('../controllers/chatController'));
 });
 
 function createMockRes() {
@@ -497,6 +498,73 @@ describe('chatController', () => {
       expect(chat.save).toHaveBeenCalled();
       expect(mockClearPattern).toHaveBeenCalledWith('chats:user-1:*');
       expect(mockDelCache).toHaveBeenCalledWith('chat:user-1:chat-7');
+    });
+  });
+
+  describe('saveImageMessage', () => {
+    it('creates a new chat when no chatId is provided', async () => {
+      const createdChat: any = {
+        _id: 'chat-img-1',
+        user: { toString: () => 'user-1' },
+        title: '',
+        messages: [] as any[],
+        lastActive: new Date(),
+        save: mock(async () => {}),
+      };
+      mockChatCreate.mockResolvedValueOnce(createdChat);
+
+      const req: any = {
+        body: { prompt: 'A misty mountain lake', imageUrl: 'https://res.cloudinary.com/demo/image.png' },
+        user: { _id: 'user-1', id: 'user-1' },
+      };
+      const res = createMockRes();
+
+      await saveImageMessage(req, res);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data._id).toBe('chat-img-1');
+      expect(mockChatCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ user: 'user-1', title: 'A misty mountain lake', messages: [] })
+      );
+      expect(createdChat.messages.length).toBe(2);
+      expect(createdChat.messages[1]).toEqual(
+        expect.objectContaining({ type: 'image', imageUrl: 'https://res.cloudinary.com/demo/image.png' })
+      );
+      expect(mockClearPattern).toHaveBeenCalledWith('chats:user-1:*');
+      expect(mockDelCache).toHaveBeenCalledWith('chat:user-1:chat-img-1');
+    });
+
+    it('rejects missing prompt or imageUrl with 400', async () => {
+      const req: any = {
+        body: { prompt: 'Only prompt' },
+        user: { _id: 'user-1', id: 'user-1' },
+      };
+      const res = createMockRes();
+
+      await saveImageMessage(req, res);
+
+      expect(res.statusCode).toBe(400);
+      expect(mockChatCreate).not.toHaveBeenCalled();
+    });
+
+    it('rejects another user chat with 404', async () => {
+      mockChatFindById.mockResolvedValueOnce({
+        _id: 'chat-99',
+        user: { toString: () => 'other-user' },
+        messages: [],
+      });
+
+      const req: any = {
+        body: { prompt: 'Cat', imageUrl: 'https://example.com/cat.png', chatId: 'chat-99' },
+        user: { _id: 'user-1', id: 'user-1' },
+      };
+      const res = createMockRes();
+
+      await saveImageMessage(req, res);
+
+      expect(res.statusCode).toBe(404);
+      expect(mockClearPattern).not.toHaveBeenCalled();
     });
   });
 });

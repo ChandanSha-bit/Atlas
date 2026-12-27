@@ -260,6 +260,10 @@
   body {
     @apply bg-background text-on-surface antialiased;
   }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
 }
 
 /* Custom utility classes from Atlas design */

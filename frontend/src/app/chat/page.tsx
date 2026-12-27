@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react";
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -76,6 +76,33 @@ const FALLBACK_PERSONAS: PersonaOption[] = [
   { id: "custom", name: "Custom", description: "Your own custom instructions.", icon: "tune" },
 ];
 
+const subscribeNoop = () => () => {};
+const getClientHydrated = () => true;
+const getServerHydrated = () => false;
+
+const DEFAULT_SIDEBAR_WIDTH = 208;
+const MIN_SIDEBAR_WIDTH = 150;
+const MAX_SIDEBAR_WIDTH = 380;
+const SIDEBAR_STORAGE_KEY = "Atlas-chat-sidebar";
+
+function readSidebarPreferences(): { width: number; collapsed: boolean } {
+  if (typeof window === "undefined") {
+    return { width: DEFAULT_SIDEBAR_WIDTH, collapsed: false };
+  }
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+    if (!raw) return { width: DEFAULT_SIDEBAR_WIDTH, collapsed: false };
+    const parsed = JSON.parse(raw) as { width?: unknown; collapsed?: unknown };
+    const width =
+      typeof parsed.width === "number" && Number.isFinite(parsed.width)
+        ? Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(parsed.width)))
+        : DEFAULT_SIDEBAR_WIDTH;
+    return { width, collapsed: parsed.collapsed === true };
+  } catch {
+    return { width: DEFAULT_SIDEBAR_WIDTH, collapsed: false };
+  }
+}
+
 async function consumeSse(response: Response, onEvent: (event: StreamEvent) => void) {
   const reader = response.body?.getReader();
   if (!reader) {
@@ -134,6 +161,7 @@ export default function ChatPage() {
   const [historyPage, setHistoryPage] = useState(1);
   const [hasMoreHistory, setHasMoreHistory] = useState(true);
   const [loadingHistory, setLoadingHistory] = useState(false);
+  const [historyLoaded, setHistoryLoaded] = useState(false);
 
   // Image generation state
   const [showImageModal, setShowImageModal] = useState(false);
@@ -177,9 +205,21 @@ export default function ChatPage() {
   }, [mobileSidebarOpen]);
 
   // --- RESIZABLE SIDEBAR STATES & HANDLERS ---
-  const [sidebarWidth, setSidebarWidth] = useState(208);
+  const [sidebarWidth, setSidebarWidth] = useState(() => readSidebarPreferences().width);
   const [isResizing, setIsResizing] = useState(false);
-  const [isCollapsed, setIsCollapsed] = useState(false);
+  const [isCollapsed, setIsCollapsed] = useState(() => readSidebarPreferences().collapsed);
+
+  useEffect(() => {
+    if (isResizing) return;
+    try {
+      window.localStorage.setItem(
+        SIDEBAR_STORAGE_KEY,
+        JSON.stringify({ width: sidebarWidth, collapsed: isCollapsed })
+      );
+    } catch {
+      // Ignore storage errors (private mode / quota)
+    }
+  }, [sidebarWidth, isCollapsed, isResizing]);
 
   const startResizing = useCallback((e: React.MouseEvent) => {
     setIsResizing(true);
@@ -197,7 +237,7 @@ export default function ChatPage() {
         setIsCollapsed(true);
       } else {
         setIsCollapsed(false);
-        const clampedWidth = Math.max(150, Math.min(newWidth, 380));
+        const clampedWidth = Math.max(MIN_SIDEBAR_WIDTH, Math.min(newWidth, MAX_SIDEBAR_WIDTH));
         setSidebarWidth(clampedWidth);
       }
     }
@@ -216,12 +256,17 @@ export default function ChatPage() {
 
   // --- REFS & HOOKS ---
   const bottomRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const isNearBottomRef = useRef(true);
+  const prevMessageCountRef = useRef(0);
+  const prevChatIdRef = useRef<string | null>(null);
   const router = useRouter();
   const { user } = useAuthStore();
 
   // --- ROUTE PROTECTION ---
-  const [authReady, setAuthReady] = useState(false);
-  useEffect(() => { setAuthReady(true); }, []);
+  // Becomes true only after hydration, so persisted auth state never causes an SSR mismatch.
+  const authReady = useSyncExternalStore(subscribeNoop, getClientHydrated, getServerHydrated);
   useEffect(() => {
     if (authReady && !user) {
       router.push("/login");
@@ -244,6 +289,7 @@ export default function ChatPage() {
     } finally {
       loadingHistoryRef.current = false;
       setLoadingHistory(false);
+      setHistoryLoaded(true);
     }
   }, []);
 
@@ -254,7 +300,9 @@ export default function ChatPage() {
   }, [loadingHistory, hasMoreHistory, historyPage, fetchHistory]);
 
   useEffect(() => {
-    if (user) fetchHistory(1);
+    if (!user) return;
+    const timer = window.setTimeout(() => { void fetchHistory(1); }, 0);
+    return () => window.clearTimeout(timer);
   }, [user, fetchHistory]);
 
   // --- LOAD AVAILABLE MODELS & PERSONAS ---
@@ -287,10 +335,71 @@ export default function ChatPage() {
     return () => { abortStreamRef.current?.abort(); };
   }, []);
 
-  // --- AUTO-SCROLL ---
+  // --- CLOSE OVERLAYS WITH ESCAPE ---
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (deleteConfirmId) {
+        setDeleteConfirmId(null);
+        return;
+      }
+      if (showImageModal && !imageGenerating) {
+        setShowImageModal(false);
+        return;
+      }
+      if (showPersonaModal && !savingPersona) {
+        setShowPersonaModal(false);
+        return;
+      }
+      if (mobileSidebarOpen) {
+        setMobileSidebarOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [deleteConfirmId, showImageModal, imageGenerating, showPersonaModal, savingPersona, mobileSidebarOpen]);
+
+  // --- AUTO-SCROLL (follow tokens only when the user is near the bottom) ---
+  const handleMessagesScroll = () => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight;
+    isNearBottomRef.current = distance < 120;
+  };
+
+  useEffect(() => {
+    const count = messages.length;
+    const previousCount = prevMessageCountRef.current;
+    const chatChanged = prevChatIdRef.current !== chatId;
+    prevMessageCountRef.current = count;
+    prevChatIdRef.current = chatId;
+
+    if (chatChanged) {
+      isNearBottomRef.current = true;
+      requestAnimationFrame(() => {
+        const el = scrollContainerRef.current;
+        if (el) el.scrollTop = el.scrollHeight;
+      });
+      return;
+    }
+
+    const lastRole = messages[messages.length - 1]?.role;
+    const userJustSent = count > previousCount && lastRole === "user";
+    const assistantStarted = count > previousCount && lastRole === "assistant";
+
+    if (userJustSent) {
+      isNearBottomRef.current = true;
+    }
+    if (!isNearBottomRef.current) return;
+
+    if (userJustSent || assistantStarted) {
+      bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    } else if (loading && count === previousCount) {
+      // Streaming token update: jump to the bottom without queuing smooth animations.
+      const el = scrollContainerRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    }
+  }, [messages, chatId, loading]);
 
   // --- SEND MESSAGE HANDLER (SSE STREAMING) ---
   const handleSend = async () => {
@@ -404,12 +513,13 @@ export default function ChatPage() {
       if (!receivedAny && !streamErrored && !controller.signal.aborted) {
         toast.error("The connection closed before Atlas responded.");
       }
-    } catch (error: any) {
-      if (error?.name === "AbortError") {
+    } catch (error: unknown) {
+      const streamError = error as { name?: string; message?: string };
+      if (streamError?.name === "AbortError") {
         // User stopped generation; keep whatever was streamed so far.
       } else {
         console.error("Chat request failed:", error);
-        toast.error(error?.message || "Neural link failed. Please try again.");
+        toast.error(streamError?.message || "Neural link failed. Please try again.");
         if (!receivedAny) {
           setMessages((prev) => prev.slice(0, -1));
           setInput((current) => (current ? current : trimmed));
@@ -506,26 +616,61 @@ export default function ChatPage() {
 
   // --- IMAGE GENERATION HANDLER ---
   const handleGenerateImage = async () => {
-    if (!imagePrompt.trim() || imageGenerating) return;
+    const prompt = imagePrompt.trim();
+    if (!prompt || imageGenerating) return;
 
     setImageGenerating(true);
     try {
       const res = await api.post("/images/generate", {
-        prompt: imagePrompt,
+        prompt,
         size: imageSize,
         quality: imageQuality,
       });
 
       const imageUrl = res.data.data;
 
-      const userMsg: Message = { role: "user", content: imagePrompt };
+      const userMsg: Message = { role: "user", content: prompt };
       const imageMsg: Message = { role: "assistant", content: "Generated image", type: "image", imageUrl };
 
       setMessages((prev) => [...prev, userMsg, imageMsg]);
 
-      // Save image messages to backend without triggering AI response
-      if (chatId) {
-        await api.post("/chat/save-image", { prompt: imagePrompt, imageUrl, chatId });
+      // Save image messages to backend; creates a chat automatically if this is the first message.
+      let savedChat: Chat | null = null;
+      try {
+        const saveRes = await api.post("/chat/save-image", {
+          prompt,
+          imageUrl,
+          ...(chatId ? { chatId } : {}),
+        });
+        savedChat = saveRes.data?.data ?? null;
+      } catch (saveError) {
+        console.error("Failed to save image to chat:", saveError);
+        toast.error("Image generated, but could not be saved to chat history.");
+      }
+
+      if (savedChat) {
+        const saved = savedChat;
+        const savedId = saved._id;
+        const wasNewChat = !chatId;
+        if (wasNewChat) setChatId(savedId);
+        setChatHistory((prev) => {
+          const existing = prev.find((c) => c._id === savedId);
+          const updated: Chat = {
+            ...saved,
+            _id: savedId,
+            modelId: wasNewChat ? selectedModel : existing?.modelId ?? selectedModel,
+            persona: wasNewChat ? selectedPersona : existing?.persona ?? selectedPersona,
+            messages: saved.messages ?? [],
+          };
+          return [updated, ...prev.filter((c) => c._id !== savedId)];
+        });
+        if (wasNewChat) {
+          void api.patch(`/chat/${savedId}/settings`, {
+            model: selectedModel,
+            persona: selectedPersona,
+            ...(selectedPersona === "custom" ? { systemPrompt: customPrompt.trim() } : {}),
+          }).catch(() => {});
+        }
       }
 
       if (res.data.energy !== undefined) {
@@ -535,8 +680,9 @@ export default function ChatPage() {
       setShowImageModal(false);
       setImagePrompt("");
       toast.success("Image generated successfully");
-    } catch (error: any) {
-      toast.error(error.response?.data?.message || "Failed to generate image");
+    } catch (error: unknown) {
+      const apiError = error as { response?: { data?: { message?: string } } };
+      toast.error(apiError.response?.data?.message || "Failed to generate image");
     } finally {
       setImageGenerating(false);
     }
@@ -615,8 +761,8 @@ export default function ChatPage() {
     setDeleteConfirmId(id);
   };
 
-  // --- SIDEBAR CONTENT ---
-  const SidebarContent = ({ isMobile = false }: { isMobile?: boolean }) => (
+  // --- SIDEBAR CONTENT (render helper; called directly so it is not re-created as a component) ---
+  const renderSidebarContent = (isMobile = false) => (
     <>
       <div className="flex items-center gap-2.5 mb-6 px-2">
         <div className="w-8 h-8 rounded-full bg-foreground text-background flex items-center justify-center flex-shrink-0">
@@ -628,7 +774,9 @@ export default function ChatPage() {
         </div>
         {isMobile && (
           <button
+            type="button"
             onClick={() => setMobileSidebarOpen(false)}
+            aria-label="Close sidebar"
             className="ml-auto p-1 text-on-surface-variant hover:text-foreground transition-colors"
           >
             <span className="material-symbols-outlined text-[20px]">close</span>
@@ -659,7 +807,10 @@ export default function ChatPage() {
         {chatHistory.map((chat) => (
           <div
             key={chat._id}
-            className={`group relative flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-all duration-200 cursor-pointer ${
+            role="button"
+            tabIndex={renamingId === chat._id ? -1 : 0}
+            aria-current={chatId === chat._id ? "true" : undefined}
+            className={`group relative flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-all duration-200 cursor-pointer focus-visible:ring-2 focus-visible:ring-foreground/30 outline-none ${
               chatId === chat._id
                 ? "bg-surface-container-high/50 text-on-surface"
                 : "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
@@ -669,12 +820,20 @@ export default function ChatPage() {
                 handleSelectChat(chat);
               }
             }}
+            onKeyDown={(e) => {
+              if (renamingId === chat._id || e.target !== e.currentTarget) return;
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                handleSelectChat(chat);
+              }
+            }}
           >
             <span className="material-symbols-outlined text-[16px] flex-shrink-0">chat_bubble_outline</span>
 
             {renamingId === chat._id ? (
               <input
                 type="text"
+                aria-label="Conversation title"
                 value={renameTitle}
                 onChange={(e) => setRenameTitle(e.target.value)}
                 onKeyDown={(e) => {
@@ -693,22 +852,29 @@ export default function ChatPage() {
                 </span>
 
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     setActiveMenuId(activeMenuId === chat._id ? null : chat._id);
                   }}
                   title="Options"
-                  className="flex-shrink-0 p-1.5 md:p-0.5 rounded-md transition-all duration-200 md:opacity-0 md:group-hover:opacity-100 opacity-100 text-on-surface-variant hover:text-foreground hover:bg-background/60"
+                  aria-label={`Options for ${chat.title || "conversation"}`}
+                  aria-haspopup="menu"
+                  aria-expanded={activeMenuId === chat._id}
+                  className="flex-shrink-0 p-1.5 md:p-0.5 rounded-md transition-all duration-200 md:opacity-0 md:group-hover:opacity-100 md:focus-visible:opacity-100 opacity-100 text-on-surface-variant hover:text-foreground hover:bg-background/60"
                 >
                   <span className="material-symbols-outlined text-[15px] font-bold">more_horiz</span>
                 </button>
 
                 {activeMenuId === chat._id && (
                   <div
+                    role="menu"
                     className="absolute right-1 top-8 z-50 min-w-[130px] bg-background/80 backdrop-blur-xl border border-border shadow-[0_8px_30px_-8px_rgba(27,48,34,0.12)] rounded-xl py-1 flex flex-col"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
+                      type="button"
+                      role="menuitem"
                       onClick={() => {
                         setRenamingId(chat._id);
                         setRenameTitle(chat.title || chat.messages[0]?.content || "New Conversation");
@@ -721,6 +887,8 @@ export default function ChatPage() {
                     </button>
                     <div className="h-px bg-outline/10 mx-2" />
                     <button
+                      type="button"
+                      role="menuitem"
                       onClick={() => confirmDelete(chat._id)}
                       className="flex items-center gap-2 px-3 py-2 text-[12px] text-red-600 hover:bg-red-50 transition-colors w-full text-left font-medium rounded-lg"
                     >
@@ -783,16 +951,7 @@ export default function ChatPage() {
   );
 
   // --- LOADING STATE (before auth check or initial history fetch) ---
-  const [initialLoading, setInitialLoading] = useState(true);
-  useEffect(() => {
-    if (authReady && user) {
-      if (chatHistory.length > 0 || !loadingHistory) {
-        setInitialLoading(false);
-      }
-    } else if (authReady && !user) {
-      setInitialLoading(false);
-    }
-  }, [authReady, user, chatHistory.length, loadingHistory]);
+  const initialLoading = !authReady || (!!user && !historyLoaded);
 
   if (initialLoading) {
     return (
@@ -832,7 +991,7 @@ export default function ChatPage() {
         }`}
         style={{ paddingTop: "calc(1rem + env(safe-area-inset-top, 0px))", paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 0px))" }}
       >
-        <SidebarContent isMobile />
+        {renderSidebarContent(true)}
       </div>
 
       {/* ========== DESKTOP SIDEBAR ========== */}
@@ -850,15 +1009,35 @@ export default function ChatPage() {
           overflow: "hidden",
         }}
       >
-        <SidebarContent />
+        {renderSidebarContent(false)}
       </nav>
 
       {/* Resizer Handle */}
       {!isCollapsed && (
         <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize sidebar"
+          aria-valuemin={MIN_SIDEBAR_WIDTH}
+          aria-valuemax={MAX_SIDEBAR_WIDTH}
+          aria-valuenow={sidebarWidth}
+          tabIndex={0}
+          title="Drag to resize, double-click to collapse"
           onMouseDown={startResizing}
           onDoubleClick={() => setIsCollapsed(true)}
-          className="hidden md:block w-1.5 h-full cursor-col-resize hover:bg-foreground/5 active:bg-foreground/10 z-50 flex-shrink-0 relative group"
+          onKeyDown={(e) => {
+            if (e.key === "ArrowLeft") {
+              e.preventDefault();
+              setSidebarWidth((w) => Math.max(MIN_SIDEBAR_WIDTH, w - 16));
+            } else if (e.key === "ArrowRight") {
+              e.preventDefault();
+              setSidebarWidth((w) => Math.min(MAX_SIDEBAR_WIDTH, w + 16));
+            } else if (e.key === "Enter") {
+              e.preventDefault();
+              setIsCollapsed(true);
+            }
+          }}
+          className="hidden md:block w-1.5 h-full cursor-col-resize hover:bg-foreground/5 active:bg-foreground/10 focus-visible:bg-foreground/10 z-50 flex-shrink-0 relative group"
           style={{ marginLeft: "-3px" }}
         >
           <div
@@ -876,9 +1055,12 @@ export default function ChatPage() {
         <div className="hidden md:flex sticky top-0 z-30 justify-between items-center w-full h-16 px-8 bg-surface/60 backdrop-blur-xl border-b border-border shadow-sm flex-shrink-0">
           <div className="flex items-center gap-3">
             <button
+              type="button"
               onClick={() => setIsCollapsed(!isCollapsed)}
               className="p-1.5 text-on-surface-variant hover:text-foreground hover:bg-surface-container-high rounded-lg transition-all flex items-center justify-center"
               title={isCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
+              aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!isCollapsed}
             >
               <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 0" }}>
                 {isCollapsed ? "menu" : "menu_open"}
@@ -888,6 +1070,7 @@ export default function ChatPage() {
           </div>
           <div className="flex items-center gap-4">
             <button
+              type="button"
               onClick={() => { useAuthStore.getState().logout(); router.push("/login"); }}
               className="text-on-surface-variant hover:text-foreground transition-colors font-label-sm text-[13px] flex items-center gap-1"
             >
@@ -901,7 +1084,9 @@ export default function ChatPage() {
         <div className="md:hidden sticky top-0 z-30 flex items-center justify-between w-full min-h-14 px-4 bg-surface/80 backdrop-blur-xl border-b border-border shadow-sm flex-shrink-0"
           style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}>
           <button
+            type="button"
             onClick={() => setMobileSidebarOpen(true)}
+            aria-label="Open sidebar"
             className="p-2 text-on-surface-variant hover:text-foreground hover:bg-surface-container-high rounded-lg transition-all"
           >
             <span className="material-symbols-outlined text-[22px]">menu</span>
@@ -913,7 +1098,10 @@ export default function ChatPage() {
             <span className="text-foreground font-semibold font-label-md text-label-md">Atlas</span>
           </div>
           <button
+            type="button"
             onClick={() => { useAuthStore.getState().logout(); router.push("/login"); }}
+            aria-label="Logout"
+            title="Logout"
             className="p-2 text-on-surface-variant hover:text-foreground transition-colors"
           >
             <span className="material-symbols-outlined text-[22px]">logout</span>
@@ -921,7 +1109,11 @@ export default function ChatPage() {
         </div>
 
         {/* ========== MESSAGES AREA ========== */}
-        <div className="flex-1 overflow-y-auto w-full flex flex-col">
+        <div
+          ref={scrollContainerRef}
+          onScroll={handleMessagesScroll}
+          className="flex-1 overflow-y-auto w-full flex flex-col"
+        >
           <div className="p-3 md:p-8 flex-1 flex flex-col gap-4 max-w-2xl mx-auto w-full">
 
           {/* VERIFICATION BANNER */}
@@ -965,7 +1157,11 @@ export default function ChatPage() {
                 ].map((s) => (
                   <button
                     key={s.title}
-                    onClick={() => setInput(s.prompt)}
+                    type="button"
+                    onClick={() => {
+                      setInput(s.prompt);
+                      composerRef.current?.focus();
+                    }}
                     className="bg-background/50 backdrop-blur-[20px] border border-border shadow-[0_10px_40px_-10px_rgba(27,48,34,0.08)] p-3 md:p-4 rounded-2xl text-left hover:bg-background/70 transition-all duration-300 group flex flex-col gap-1.5"
                   >
                     <span className="material-symbols-outlined text-[18px] md:text-[20px] text-on-surface-variant group-hover:text-foreground transition-colors">{s.icon}</span>
@@ -1006,6 +1202,7 @@ export default function ChatPage() {
                 >
                   {msg.type === "image" && msg.imageUrl ? (
                     <div className="flex flex-col gap-2">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- generated images have varied dimensions and are clicked through directly */}
                       <img
                         src={msg.imageUrl}
                         alt="Generated image"
@@ -1015,6 +1212,9 @@ export default function ChatPage() {
                       <div className="flex items-center justify-between gap-2">
                         <p className="text-[11px] text-on-surface-variant/50 italic">Generated by Atlas</p>
                         <button
+                          type="button"
+                          aria-label="Download image"
+                          title="Download image"
                           onClick={async (e) => {
                             e.stopPropagation();
                             try {
@@ -1032,10 +1232,9 @@ export default function ChatPage() {
                               toast.error("Failed to download");
                             }
                           }}
-                          className="text-[11px] text-on-surface-variant/40 hover:text-foreground transition-colors flex items-center gap-1"
-                          title="Download image"
+                          className="p-1.5 text-on-surface-variant/40 hover:text-foreground transition-colors flex items-center gap-1 rounded-md"
                         >
-                          <span className="material-symbols-outlined text-[14px]">download</span>
+                          <span className="material-symbols-outlined text-[16px]">download</span>
                         </button>
                       </div>
                     </div>
@@ -1060,13 +1259,16 @@ export default function ChatPage() {
                                 <div className="flex items-center justify-between px-4 py-1.5 bg-muted rounded-t-xl border-b border-border">
                                   <span className="text-[11px] text-muted-foreground/70 font-mono uppercase tracking-wider">{lang}</span>
                                   <button
+                                    type="button"
+                                    aria-label="Copy code"
+                                    title="Copy code"
                                     onClick={() => {
                                       navigator.clipboard.writeText(codeText);
                                       toast.success("Code copied");
                                     }}
-                                    className="opacity-0 group-hover/code:opacity-100 transition-opacity text-[11px] text-muted-foreground/60 hover:text-muted-foreground flex items-center gap-1"
+                                    className="md:opacity-0 md:group-hover/code:opacity-100 md:focus-visible:opacity-100 opacity-100 transition-opacity text-[11px] text-muted-foreground/60 hover:text-muted-foreground flex items-center gap-1"
                                   >
-                                    <span className="material-symbols-outlined text-[8px]">content_copy</span>
+                                    <span className="material-symbols-outlined text-[14px]">content_copy</span>
                                     Copy code
                                   </button>
                                 </div>
@@ -1091,14 +1293,16 @@ export default function ChatPage() {
 
                 {msg.type !== "image" && (
                   <button
+                    type="button"
+                    aria-label="Copy message"
+                    title="Copy text"
                     onClick={() => {
                       navigator.clipboard.writeText(msg.content);
                       toast.success("Copied to clipboard");
                     }}
-                    className="flex items-center mt-1 p-1 self-end rounded-md text-foreground/40 hover:text-foreground hover:bg-foreground/5 transition-all"
-                    title="Copy text"
+                    className="flex items-center mt-1 p-1.5 self-end rounded-md text-foreground/40 hover:text-foreground hover:bg-foreground/5 transition-all"
                   >
-                    <span className="material-symbols-outlined text-[8px]">content_copy</span>
+                    <span className="material-symbols-outlined text-[15px]">content_copy</span>
                   </button>
                 )}
               </div>
@@ -1163,7 +1367,9 @@ export default function ChatPage() {
           <div className="bg-background/50 backdrop-blur-[20px] border border-border shadow-[0_10px_40px_-10px_rgba(27,48,34,0.08)] rounded-[20px] p-1.5 flex items-end gap-1 focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/10 transition-all duration-300">
             <div className="flex items-center gap-0.5 mb-0.5 ml-1">
               <button
+                type="button"
                 onClick={() => setShowImageModal(true)}
+                aria-label="Generate image"
                 className="p-2.5 md:p-2 text-on-surface-variant hover:text-foreground hover:bg-background/60 transition-all flex-shrink-0 rounded-full"
                 title="Generate Image"
               >
@@ -1172,10 +1378,12 @@ export default function ChatPage() {
             </div>
 
             <textarea
+              ref={composerRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               disabled={loading}
+              aria-label="Message Atlas"
               className="w-full bg-transparent border-none focus:ring-0 resize-none max-h-32 py-2.5 px-2 font-body-md text-[13px] md:text-[14px] text-on-surface placeholder:text-on-surface-variant/60 outline-none disabled:opacity-50"
               placeholder={loading ? (isStreamingText ? "Atlas is responding..." : "Atlas is thinking...") : "Ask anything..."}
               rows={1}
@@ -1187,14 +1395,18 @@ export default function ChatPage() {
                 type="button"
                 onClick={handleStopStreaming}
                 title="Stop generating"
+                aria-label="Stop generating"
                 className="p-2.5 bg-foreground text-background rounded-[14px] hover:bg-foreground/90 transition-colors flex-shrink-0 shadow-sm flex items-center justify-center mb-0.5 mr-0.5"
               >
                 <span className="material-symbols-outlined text-[20px] md:text-[22px]">stop</span>
               </button>
             ) : (
               <button
+                type="button"
                 onClick={handleSend}
                 disabled={!input.trim()}
+                title="Send message"
+                aria-label="Send message"
                 className="p-2.5 bg-foreground text-background rounded-[14px] hover:bg-foreground/90 transition-colors flex-shrink-0 shadow-sm flex items-center justify-center mb-0.5 mr-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <span className="material-symbols-outlined text-[20px] md:text-[22px]">arrow_upward</span>
@@ -1214,13 +1426,16 @@ export default function ChatPage() {
           onClick={() => setDeleteConfirmId(null)}
         >
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="delete-modal-title"
             className="bg-card rounded-2xl shadow-2xl border border-border p-6 w-[85vw] max-w-[320px] text-center"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="w-12 h-12 mx-auto mb-4 rounded-full bg-red-50 flex items-center justify-center">
               <span className="material-symbols-outlined text-red-500 text-[28px]" style={{ fontVariationSettings: "'FILL' 1" }}>delete</span>
             </div>
-            <h3 className="text-[15px] font-bold text-foreground mb-2">Delete conversation?</h3>
+            <h3 id="delete-modal-title" className="text-[15px] font-bold text-foreground mb-2">Delete conversation?</h3>
             <p className="text-[13px] text-on-surface-variant/70 mb-6 leading-relaxed">
               This will permanently delete this conversation and all its messages. This action cannot be undone.
             </p>
@@ -1253,7 +1468,12 @@ export default function ChatPage() {
             onClick={() => !imageGenerating && setShowImageModal(false)}
           />
 
-          <div className="relative w-full md:max-w-lg bg-card rounded-t-[28px] md:rounded-[28px] md:shadow-2xl p-6 md:p-8 animate-in slide-in-from-bottom md:slide-in-from-bottom-0 md:zoom-in-95 duration-300">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="image-modal-title"
+            className="relative w-full md:max-w-lg bg-card rounded-t-[28px] md:rounded-[28px] md:shadow-2xl p-6 md:p-8 animate-in slide-in-from-bottom md:slide-in-from-bottom-0 md:zoom-in-95 duration-300"
+          >
             {/* Drag handle for mobile */}
             <div className="md:hidden absolute top-2 left-1/2 -translate-x-1/2 w-10 h-1 rounded-full bg-black/15" />
 
@@ -1263,13 +1483,15 @@ export default function ChatPage() {
                   <span className="material-symbols-outlined text-background text-[22px]">auto_awesome</span>
                 </div>
                 <div>
-                  <h2 className="font-headline-sm text-lg md:text-xl text-foreground font-bold">Image Synthesis</h2>
+                  <h2 id="image-modal-title" className="font-headline-sm text-lg md:text-xl text-foreground font-bold">Image Synthesis</h2>
                   <p className="text-[10px] text-on-surface-variant uppercase tracking-widest font-black opacity-40">DALL-E 3 Powered</p>
                 </div>
               </div>
               <button
+                type="button"
                 onClick={() => setShowImageModal(false)}
                 disabled={imageGenerating}
+                aria-label="Close image dialog"
                 className="p-2.5 md:p-2 text-on-surface-variant hover:text-foreground transition-colors disabled:opacity-30"
               >
                 <span className="material-symbols-outlined text-[22px]">close</span>
@@ -1283,6 +1505,7 @@ export default function ChatPage() {
                   value={imagePrompt}
                   onChange={(e) => setImagePrompt(e.target.value)}
                   onKeyDown={handleImageKeyDown}
+                  aria-label="Image description"
                   placeholder="A serene mountain landscape at sunset with vibrant colors..."
                   rows={3}
                   className="w-full bg-surface-container-low border border-outline-variant/40 rounded-[20px] px-5 py-4 text-sm outline-none focus:ring-4 focus:ring-foreground/10 focus:border-foreground/30 transition-all resize-none"
@@ -1302,6 +1525,7 @@ export default function ChatPage() {
                         key={opt.value}
                         type="button"
                         onClick={() => setImageSize(opt.value)}
+                        aria-pressed={imageSize === opt.value}
                         className={`flex-1 py-2 rounded-xl text-[10px] md:text-[11px] font-bold transition-all whitespace-nowrap ${
                           imageSize === opt.value
                             ? "bg-foreground text-background shadow-md"
@@ -1325,6 +1549,7 @@ export default function ChatPage() {
                         key={opt.value}
                         type="button"
                         onClick={() => setImageQuality(opt.value)}
+                        aria-pressed={imageQuality === opt.value}
                         className={`flex-1 py-2 rounded-xl text-[11px] font-bold transition-all ${
                           imageQuality === opt.value
                             ? "bg-foreground text-background shadow-md"
@@ -1384,6 +1609,9 @@ export default function ChatPage() {
         >
           <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
           <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="persona-modal-title"
             className="relative w-full md:max-w-lg max-h-[85vh] overflow-y-auto bg-card rounded-t-[28px] md:rounded-[28px] md:shadow-2xl p-6 md:p-8"
             onClick={(e) => e.stopPropagation()}
           >
@@ -1393,7 +1621,7 @@ export default function ChatPage() {
                   <span className="material-symbols-outlined text-background text-[22px]">tune</span>
                 </div>
                 <div>
-                  <h2 className="font-headline-sm text-lg md:text-xl text-foreground font-bold">Assistant Persona</h2>
+                  <h2 id="persona-modal-title" className="font-headline-sm text-lg md:text-xl text-foreground font-bold">Assistant Persona</h2>
                   <p className="text-[10px] text-on-surface-variant uppercase tracking-widest font-black opacity-40">Per-chat instructions</p>
                 </div>
               </div>
@@ -1401,6 +1629,7 @@ export default function ChatPage() {
                 type="button"
                 onClick={() => setShowPersonaModal(false)}
                 disabled={savingPersona}
+                aria-label="Close persona dialog"
                 className="p-2.5 md:p-2 text-on-surface-variant hover:text-foreground transition-colors disabled:opacity-30"
               >
                 <span className="material-symbols-outlined text-[22px]">close</span>
@@ -1413,6 +1642,7 @@ export default function ChatPage() {
                   key={p.id}
                   type="button"
                   onClick={() => setPersonaPick(p.id)}
+                  aria-pressed={personaPick === p.id}
                   className={`flex items-start gap-3 rounded-2xl border p-3 text-left transition-all ${
                     personaPick === p.id
                       ? "border-foreground bg-foreground/5 shadow-sm"
@@ -1443,6 +1673,7 @@ export default function ChatPage() {
                   value={personaDraft}
                   onChange={(e) => setPersonaDraft(e.target.value)}
                   maxLength={2000}
+                  aria-label="Custom instructions"
                   rows={4}
                   placeholder="e.g. You are a concise product strategist. Always answer with bullet points and a clear recommendation."
                   className="w-full bg-surface-container-low border border-outline-variant/40 rounded-[20px] px-5 py-4 text-sm outline-none focus:ring-4 focus:ring-foreground/10 focus:border-foreground/30 transition-all resize-none"
