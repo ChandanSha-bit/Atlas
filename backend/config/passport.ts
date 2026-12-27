@@ -2,6 +2,7 @@ import passport from 'passport';
 import { Strategy as GoogleStrategy } from 'passport-google-oauth20';
 import { Strategy as GitHubStrategy } from 'passport-github2';
 import User from '../models/User';
+import { getEnvValue, isEnvConfigured } from '../utils/env';
 
 passport.serializeUser((user: any, done) => {
   done(null, user.id);
@@ -16,12 +17,12 @@ passport.deserializeUser(async (id, done) => {
   }
 });
 
-if (process.env.GOOGLE_CLIENT_ID) {
+if (isEnvConfigured('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET')) {
   passport.use(
     new GoogleStrategy(
       {
-        clientID: process.env.GOOGLE_CLIENT_ID,
-        clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+        clientID: getEnvValue('GOOGLE_CLIENT_ID')!,
+        clientSecret: getEnvValue('GOOGLE_CLIENT_SECRET')!,
         callbackURL: `${(process.env.BACKEND_URL || 'http://localhost:5000').trim().replace(/\/+$/, '')}/api/auth/google/callback`,
         proxy: true,
         scope: ['profile', 'email'],
@@ -77,12 +78,12 @@ if (process.env.GOOGLE_CLIENT_ID) {
   );
 }
 
-if (process.env.GITHUB_CLIENT_ID) {
+if (isEnvConfigured('GITHUB_CLIENT_ID', 'GITHUB_CLIENT_SECRET')) {
   passport.use(
     new GitHubStrategy(
       {
-        clientID: process.env.GITHUB_CLIENT_ID,
-        clientSecret: process.env.GITHUB_CLIENT_SECRET!,
+        clientID: getEnvValue('GITHUB_CLIENT_ID')!,
+        clientSecret: getEnvValue('GITHUB_CLIENT_SECRET')!,
         callbackURL: `${(process.env.BACKEND_URL || 'http://localhost:5000').trim().replace(/\/+$/, '')}/api/auth/github/callback`,
         scope: ['user:email'],
       },

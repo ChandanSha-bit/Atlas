@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import logger from './logger';
+import { getEnvValue } from './env';
 
 export interface SendEmailOptions {
   email: string;
@@ -9,19 +10,21 @@ export interface SendEmailOptions {
 }
 
 export const sendEmailDirect = async (options: SendEmailOptions) => {
-  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+  const emailUser = getEnvValue('EMAIL_USER');
+  const emailPass = getEnvValue('EMAIL_PASS');
+  if (!emailUser || !emailPass) {
     throw new Error('Email credentials are not configured (EMAIL_USER/EMAIL_PASS).');
   }
   const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
-      user: process.env.EMAIL_USER,
-      pass: process.env.EMAIL_PASS,
+      user: emailUser,
+      pass: emailPass,
     },
   });
 
   const message = {
-    from: `"${process.env.FROM_NAME || 'Atlas AI'}" <${process.env.FROM_EMAIL || process.env.EMAIL_USER}>`,
+    from: `"${process.env.FROM_NAME || 'Atlas AI'}" <${getEnvValue('FROM_EMAIL') || emailUser}>`,
     to: options.email,
     subject: options.subject,
     text: options.message,

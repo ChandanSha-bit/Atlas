@@ -2,13 +2,17 @@ import { Request, Response } from 'express';
 import Razorpay from 'razorpay';
 import crypto from 'crypto';
 import User from '../models/User';
+import { getEnvValue, isEnvConfigured } from '../utils/env';
+
+const RAZORPAY_NOT_CONFIGURED_MESSAGE =
+  'Payments are not configured. Add RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET to backend/.env.';
 
 let razorpay: Razorpay;
 const getRazorpay = () => {
   if (!razorpay) {
     razorpay = new Razorpay({
-      key_id: process.env.RAZORPAY_KEY_ID!,
-      key_secret: process.env.RAZORPAY_KEY_SECRET!,
+      key_id: getEnvValue('RAZORPAY_KEY_ID')!,
+      key_secret: getEnvValue('RAZORPAY_KEY_SECRET')!,
     });
   }
   return razorpay;
@@ -16,6 +20,9 @@ const getRazorpay = () => {
 
 export const createRazorpayOrder = async (req: Request, res: Response) => {
   try {
+    if (!isEnvConfigured('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET')) {
+      return res.status(503).json({ success: false, message: RAZORPAY_NOT_CONFIGURED_MESSAGE });
+    }
     const { amount, planId } = req.body;
 
     const options = {
@@ -37,11 +44,14 @@ export const createRazorpayOrder = async (req: Request, res: Response) => {
 
 export const verifyRazorpayPayment = async (req: Request, res: Response) => {
   try {
+    if (!isEnvConfigured('RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET')) {
+      return res.status(503).json({ success: false, message: RAZORPAY_NOT_CONFIGURED_MESSAGE });
+    }
     const { razorpay_order_id, razorpay_payment_id, razorpay_signature, planId } = req.body;
 
     const body = razorpay_order_id + "|" + razorpay_payment_id;
     const expectedSignature = crypto
-      .createHmac("sha256", process.env.RAZORPAY_KEY_SECRET!)
+      .createHmac("sha256", getEnvValue('RAZORPAY_KEY_SECRET')!)
       .update(body.toString())
       .digest("hex");
 
@@ -62,7 +72,13 @@ export const verifyRazorpayPayment = async (req: Request, res: Response) => {
 
 export const razorpayWebhook = async (req: Request, res: Response) => {
   try {
-    const secret = process.env.RAZORPAY_WEBHOOK_SECRET!;
+    const secret = getEnvValue('RAZORPAY_WEBHOOK_SECRET');
+    if (!secret) {
+      return res.status(503).json({
+        success: false,
+        message: 'Payments webhook is not configured (RAZORPAY_WEBHOOK_SECRET).',
+      });
+    }
 
     const shasum = crypto.createHmac('sha256', secret);
     shasum.update(JSON.stringify(req.body));

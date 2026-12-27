@@ -4,6 +4,7 @@ import {
   generateImageForUser,
   getImageAccessError,
   getImageClient,
+  IMAGE_NOT_CONFIGURED_MESSAGE,
   ImageGenerationError,
 } from '../services/images';
 import {
@@ -17,7 +18,7 @@ export const generateImage = async (req: Request, res: Response) => {
     if (!getImageClient()) {
       return res.status(503).json({
         success: false,
-        message: 'Image generation is coming soon! This feature is not yet available.',
+        message: IMAGE_NOT_CONFIGURED_MESSAGE,
       });
     }
 

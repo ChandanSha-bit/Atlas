@@ -2,6 +2,7 @@ import OpenAI from 'openai';
 import logger from '../../utils/logger';
 import type { EmbeddingProvider } from '../../models/Document';
 import type { EmbeddingResult } from './types';
+import { isEnvConfigured } from '../../utils/env';
 
 export const EMBEDDING_DIMENSIONS = 512;
 export const LOCAL_EMBEDDING_MODEL = 'local-hash-v1';
@@ -24,7 +25,7 @@ export const getOpenAIEmbeddingModel = (): string =>
 export const getEmbeddingPreference = (): EmbeddingProvider => {
   const preference = (process.env.EMBEDDING_PROVIDER || 'auto').toLowerCase();
   if (preference === 'local') return 'local';
-  return process.env.OPENAI_API_KEY ? 'openai' : 'local';
+  return isEnvConfigured('OPENAI_API_KEY') ? 'openai' : 'local';
 };
 
 export const getDefaultEmbeddingModel = (provider: EmbeddingProvider): string =>

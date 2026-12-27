@@ -1,4 +1,5 @@
 import { AIModelInfo } from './types';
+import { isEnvConfigured } from '../../utils/env';
 
 export const DEFAULT_MODEL_ID = 'openai/gpt-oss-120b';
 export const SUMMARY_MODEL_ID = 'openai/gpt-oss-20b';
@@ -59,7 +60,7 @@ export const getModelInfo = (id?: string | null): AIModelInfo | null => {
 export const isModelAvailable = (id?: string | null): boolean => {
   const model = getModelInfo(id);
   if (!model) return false;
-  if (model.provider === 'openai') return Boolean(process.env.OPENAI_API_KEY);
+  if (model.provider === 'openai') return isEnvConfigured('OPENAI_API_KEY');
   return true;
 };
 

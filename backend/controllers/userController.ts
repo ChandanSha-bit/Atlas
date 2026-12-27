@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import User from '../models/User';
 import Chat from '../models/Chat';
 import cloudinary from '../config/cloudinary';
+import { isEnvConfigured } from '../utils/env';
 import { delCache } from '../config/redis';
 
 export const updateDetails = async (req: Request, res: Response) => {
@@ -55,6 +56,20 @@ export const uploadAvatar = async (req: Request, res: Response) => {
   try {
     if (!req.file) {
       return res.status(400).json({ success: false, message: 'Please upload an image file' });
+    }
+
+    if (
+      !isEnvConfigured(
+        'CLOUDINARY_CLOUD_NAME',
+        'CLOUDINARY_API_KEY',
+        'CLOUDINARY_API_SECRET'
+      )
+    ) {
+      return res.status(503).json({
+        success: false,
+        message:
+          'Avatar uploads are not configured. Add Cloudinary credentials (CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET) to backend/.env.',
+      });
     }
 
     const uploadResponse = await cloudinary.uploader.upload(req.file.path, {
