@@ -1189,14 +1189,6 @@ export default function ChatPage() {
         } else {
           lines.push(message.content);
         }
-        if (message.role === "assistant" && message.sources?.length) {
-          lines.push(
-            "",
-            `**Sources:** ${message.sources
-              .map((source, index) => `[${index + 1}] ${source.title}`)
-              .join(", ")}`
-          );
-        }
         lines.push("");
       }
       triggerDownload(`${baseName}.md`, lines.join("\n"), "text/markdown");
@@ -1263,14 +1255,11 @@ export default function ChatPage() {
   // --- SIDEBAR CONTENT (render helper; called directly so it is not re-created as a component) ---
   const renderSidebarContent = (isMobile = false) => (
     <>
-      <div className="flex items-center gap-2.5 mb-6 px-2">
-        <div className="w-8 h-8 rounded-full bg-foreground text-background flex items-center justify-center flex-shrink-0">
-          <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>spa</span>
+      <div className="flex items-center gap-2.5 mb-5 px-2">
+        <div className="w-7 h-7 rounded-full bg-foreground text-background flex items-center justify-center flex-shrink-0">
+          <span className="material-symbols-outlined text-[16px]" style={{ fontVariationSettings: "'FILL' 1" }}>spa</span>
         </div>
-        <div className="min-w-0">
-          <h1 className="font-headline-sm text-[18px] text-foreground font-medium leading-tight truncate">Atlas</h1>
-          <p className="font-label-sm text-[11px] text-on-surface-variant">Creative Partner</p>
-        </div>
+        <h1 className="font-headline-sm text-[16px] text-foreground font-medium leading-tight truncate">Atlas</h1>
         {isMobile && (
           <button
             type="button"
@@ -1285,23 +1274,23 @@ export default function ChatPage() {
 
       <button
         onClick={handleNewChat}
-        className="w-full mb-6 py-2.5 px-3 bg-foreground text-background rounded-xl font-label-md text-sm flex items-center justify-center gap-2 hover:bg-foreground/90 transition-all duration-300 shadow-sm"
+        className="w-full mb-4 py-2 px-2.5 border border-border/70 rounded-lg font-label-md text-[13px] flex items-center gap-2 text-on-surface hover:bg-foreground/[0.04] transition-colors"
       >
-        <span className="material-symbols-outlined text-[20px]">add_box</span>
-        New Chat
-        <span className="hidden lg:inline text-[9px] font-normal opacity-40 ml-auto">Ctrl+Shift+O</span>
+        <span className="material-symbols-outlined text-[17px] text-on-surface-variant">edit_square</span>
+        New chat
+        <span className="hidden lg:inline text-[10px] font-normal text-on-surface-variant/50 ml-auto">Ctrl+Shift+O</span>
       </button>
 
-      <div className="relative mb-4">
-        <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[16px] text-on-surface-variant/50 pointer-events-none">search</span>
+      <div className="relative mb-3">
+        <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[15px] text-on-surface-variant/50 pointer-events-none">search</span>
         <input
           ref={isMobile ? mobileSearchInputRef : searchInputRef}
           type="search"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Search chats (Ctrl+K)"
+          placeholder="Search (Ctrl+K)"
           aria-label="Search conversations"
-          className="w-full bg-background/60 border border-border rounded-lg pl-8 pr-7 py-1.5 text-[12px] text-on-surface placeholder:text-on-surface-variant/50 outline-none focus:border-foreground/30 focus:ring-1 focus:ring-foreground/10"
+          className="w-full bg-transparent border border-transparent rounded-lg pl-8 pr-7 py-1.5 text-[12px] text-on-surface placeholder:text-on-surface-variant/50 outline-none hover:bg-foreground/[0.03] focus:bg-foreground/[0.03] focus:border-border transition-colors"
         />
         {searchQuery && (
           <button
@@ -1317,8 +1306,8 @@ export default function ChatPage() {
       </div>
 
       <div className="flex-1 overflow-y-auto pr-2 flex flex-col gap-1">
-        <div className="flex items-center justify-between px-2 mb-1.5">
-          <p className="font-label-sm text-[11px] text-outline uppercase tracking-wider">History</p>
+        <div className="flex items-center justify-between px-2 mb-1">
+          <p className="text-[10px] text-on-surface-variant/50 uppercase tracking-wider">Chats</p>
           {normalizedSearch && (
             <span className="text-[10px] text-on-surface-variant/50">
               {filteredChats.length} match{filteredChats.length === 1 ? "" : "es"}
@@ -1343,10 +1332,10 @@ export default function ChatPage() {
             role="button"
             tabIndex={renamingId === chat._id ? -1 : 0}
             aria-current={chatId === chat._id ? "true" : undefined}
-            className={`group relative flex items-center gap-2 px-2.5 py-1.5 rounded-lg transition-all duration-200 cursor-pointer focus-visible:ring-2 focus-visible:ring-foreground/30 outline-none ${
+            className={`group relative flex items-center gap-2 px-2.5 py-2 rounded-lg transition-colors cursor-pointer focus-visible:ring-2 focus-visible:ring-foreground/20 outline-none ${
               chatId === chat._id
-                ? "bg-surface-container-high/50 text-on-surface"
-                : "text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface"
+                ? "bg-foreground/[0.06] text-on-surface"
+                : "text-on-surface-variant hover:bg-foreground/[0.03] hover:text-on-surface"
             }`}
             onClick={() => {
               if (renamingId !== chat._id) {
@@ -1361,8 +1350,6 @@ export default function ChatPage() {
               }
             }}
           >
-            <span className="material-symbols-outlined text-[16px] flex-shrink-0">chat_bubble_outline</span>
-
             {renamingId === chat._id ? (
               <input
                 type="text"
@@ -1402,7 +1389,7 @@ export default function ChatPage() {
                 {activeMenuId === chat._id && (
                   <div
                     role="menu"
-                    className="absolute right-1 top-8 z-50 min-w-[130px] bg-background/80 backdrop-blur-xl border border-border shadow-[0_8px_30px_-8px_rgba(27,48,34,0.12)] rounded-xl py-1 flex flex-col"
+                    className="absolute right-1 top-8 z-50 min-w-[130px] bg-background border border-border shadow-lg rounded-lg py-1 flex flex-col"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <button
@@ -1446,36 +1433,36 @@ export default function ChatPage() {
         )}
       </div>
 
-      <div className="mt-auto pt-2 px-2 flex flex-col gap-0.5">
+      <div className="mt-auto pt-2 flex flex-col gap-0.5">
         <Link
           href="/gallery"
           onClick={() => isMobile && setMobileSidebarOpen(false)}
-          className="group flex items-center gap-2 px-3 py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all duration-300 text-sm"
+          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-on-surface-variant hover:bg-foreground/[0.04] hover:text-on-surface transition-colors text-[13px]"
         >
-          <span className="material-symbols-outlined text-outline group-hover:text-foreground text-[20px]">auto_awesome</span>
+          <span className="material-symbols-outlined text-[17px]">auto_awesome</span>
           Gallery
         </Link>
         <Link
           href="/settings"
           onClick={() => isMobile && setMobileSidebarOpen(false)}
-          className="group flex items-center gap-2 px-3 py-2 rounded-lg text-on-surface-variant hover:bg-surface-container-high hover:text-on-surface transition-all duration-300 text-sm"
+          className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg text-on-surface-variant hover:bg-foreground/[0.04] hover:text-on-surface transition-colors text-[13px]"
         >
-          <span className="material-symbols-outlined text-outline group-hover:text-foreground text-[20px]">settings</span>
+          <span className="material-symbols-outlined text-[17px]">settings</span>
           Settings
         </Link>
       </div>
 
-      <div className="mt-auto pt-4 border-t border-border flex flex-col gap-1">
-        <div className="flex items-center gap-2 px-3 py-2">
-          <div className="w-7 h-7 rounded-full bg-foreground/10 flex items-center justify-center flex-shrink-0">
-            <span className="material-symbols-outlined text-[16px] text-foreground">person</span>
+      <div className="mt-3 pt-3 border-t border-border/70 flex flex-col gap-0.5">
+        <div className="flex items-center gap-2 px-2.5 py-1.5">
+          <div className="w-6 h-6 rounded-full bg-foreground/[0.08] flex items-center justify-center flex-shrink-0">
+            <span className="material-symbols-outlined text-[14px] text-on-surface-variant">person</span>
           </div>
-          <span className="font-label-md text-[13px] text-on-surface truncate">{user?.name || "Architect"}</span>
+          <span className="text-[12px] text-on-surface truncate">{user?.name || "Account"}</span>
         </div>
         <Link
           href="/pricing"
           onClick={() => isMobile && setMobileSidebarOpen(false)}
-          className="mt-2 w-full py-2 border border-border text-foreground rounded-lg font-label-md text-sm hover:bg-foreground hover:text-background transition-colors text-center block"
+          className="w-full py-1.5 px-2.5 rounded-lg text-[12px] text-on-surface-variant hover:bg-foreground/[0.04] hover:text-on-surface transition-colors text-center block"
         >
           Upgrade Pro
         </Link>
@@ -1488,25 +1475,24 @@ export default function ChatPage() {
 
   if (initialLoading) {
     return (
-      <div className="fixed inset-0 z-50 flex items-center justify-center bg-gradient-to-br from-surface-bright to-tertiary-fixed">
-        <div className="text-center">
-          <div className="w-16 h-16 mx-auto mb-6 rounded-full bg-foreground flex items-center justify-center animate-pulse">
-            <span className="material-symbols-outlined text-background text-3xl" style={{ fontVariationSettings: "'FILL' 1" }}>spa</span>
+      <div className="fixed inset-0 z-50 flex items-center justify-center bg-background">
+        <div className="flex items-center gap-3 text-on-surface-variant">
+          <div className="w-7 h-7 rounded-full bg-foreground text-background flex items-center justify-center animate-pulse">
+            <span className="material-symbols-outlined text-[15px]" style={{ fontVariationSettings: "'FILL' 1" }}>spa</span>
           </div>
-          <h2 className="font-headline-sm text-xl text-foreground font-medium">Loading Atlas...</h2>
+          <span className="text-sm">Loading...</span>
         </div>
       </div>
     );
   }
 
   const activeModel = models.find((m) => m.id === selectedModel) || models[0];
-  const activeModelLabel = activeModel?.label || "Llama 3.3 70B";
-  const activeModelProvider = activeModel?.provider === "openai" ? "OpenAI" : "Groq";
+  const activeModelLabel = activeModel?.label || "GPT-OSS 120B";
   const activePersona = personas.find((p) => p.id === selectedPersona) || personas[0];
 
   // --- RENDER ---
   return (
-    <div className="fixed inset-0 z-50 flex overflow-hidden antialiased bg-gradient-to-br from-surface-bright to-tertiary-fixed text-on-background">
+    <div className="fixed inset-0 z-50 flex overflow-hidden antialiased bg-background text-on-background">
       <Toaster position="top-center" />
 
       {/* ========== MOBILE SIDEBAR OVERLAY ========== */}
@@ -1519,7 +1505,7 @@ export default function ChatPage() {
 
       {/* ========== MOBILE SIDEBAR DRAWER ========== */}
       <div
-        className={`fixed inset-y-0 left-0 z-[70] w-72 bg-tertiary-fixed/95 backdrop-blur-xl shadow-2xl flex flex-col p-4 transition-transform duration-300 ease-out md:hidden ${
+        className={`fixed inset-y-0 left-0 z-[70] w-72 bg-background border-r border-border flex flex-col p-4 transition-transform duration-300 ease-out md:hidden ${
           mobileSidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
         style={{ paddingTop: "calc(1rem + env(safe-area-inset-top, 0px))", paddingBottom: "calc(1rem + env(safe-area-inset-bottom, 0px))" }}
@@ -1529,7 +1515,7 @@ export default function ChatPage() {
 
       {/* ========== DESKTOP SIDEBAR ========== */}
       <nav
-        className={`hidden md:flex flex-col h-full z-40 bg-tertiary-fixed/40 backdrop-blur-xl border-r border-border shadow-[0_10px_40px_-10px_rgba(27,48,34,0.08)] flex-shrink-0 relative ${
+        className={`hidden md:flex flex-col h-full z-40 bg-background border-r border-border/70 flex-shrink-0 relative ${
           isResizing ? "" : "transition-all duration-300"
         }`}
         style={{
@@ -1585,23 +1571,25 @@ export default function ChatPage() {
       <main className="flex-1 flex flex-col h-full relative overflow-hidden">
 
         {/* Top Bar — Desktop */}
-        <div className="hidden md:flex sticky top-0 z-30 justify-between items-center w-full h-16 px-8 bg-surface/60 backdrop-blur-xl border-b border-border shadow-sm flex-shrink-0">
-          <div className="flex items-center gap-3">
+        <div className="hidden md:flex sticky top-0 z-30 justify-between items-center w-full h-14 px-5 bg-background/80 backdrop-blur-md border-b border-border/60 flex-shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
             <button
               type="button"
               onClick={() => setIsCollapsed(!isCollapsed)}
-              className="p-1.5 text-on-surface-variant hover:text-foreground hover:bg-surface-container-high rounded-lg transition-all flex items-center justify-center"
+              className="p-1.5 text-on-surface-variant hover:text-foreground hover:bg-foreground/[0.05] rounded-lg transition-colors flex items-center justify-center flex-shrink-0"
               title={isCollapsed ? "Expand Sidebar" : "Collapse Sidebar"}
               aria-label={isCollapsed ? "Expand sidebar" : "Collapse sidebar"}
               aria-expanded={!isCollapsed}
             >
-              <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 0" }}>
+              <span className="material-symbols-outlined text-[19px]" style={{ fontVariationSettings: "'FILL' 0" }}>
                 {isCollapsed ? "menu" : "menu_open"}
               </span>
             </button>
-            <span className="text-foreground font-semibold border-b-2 border-foreground pb-1 font-label-md text-label-md">Chat</span>
+            <span className="text-foreground font-medium text-[13px] truncate">
+              {currentChat?.title || (messages.length > 0 ? "Conversation" : "New chat")}
+            </span>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-1 flex-shrink-0">
             <div className="relative" onClick={(e) => e.stopPropagation()}>
               <button
                 type="button"
@@ -1610,15 +1598,15 @@ export default function ChatPage() {
                 aria-haspopup="menu"
                 aria-expanded={showExportMenu}
                 title="Export conversation"
-                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border bg-background/60 text-[12px] font-medium text-on-surface-variant hover:text-foreground hover:border-foreground/30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                aria-label="Export conversation"
+                className="p-1.5 rounded-lg text-on-surface-variant hover:text-foreground hover:bg-foreground/[0.05] transition-colors disabled:opacity-30 disabled:cursor-not-allowed"
               >
-                <span className="material-symbols-outlined text-[17px]">download</span>
-                Export
+                <span className="material-symbols-outlined text-[19px]">download</span>
               </button>
               {showExportMenu && (
                 <div
                   role="menu"
-                  className="absolute right-0 top-10 z-50 min-w-[180px] bg-background/95 backdrop-blur-xl border border-border shadow-[0_12px_30px_-10px_rgba(27,48,34,0.18)] rounded-xl py-1 flex flex-col"
+                  className="absolute right-0 top-9 z-50 min-w-[180px] bg-background border border-border shadow-lg rounded-lg py-1 flex flex-col"
                 >
                   <button
                     type="button"
@@ -1644,16 +1632,17 @@ export default function ChatPage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="text-on-surface-variant hover:text-foreground transition-colors font-label-sm text-[13px] flex items-center gap-1"
+              aria-label="Logout"
+              title="Logout"
+              className="p-1.5 text-on-surface-variant hover:text-foreground hover:bg-foreground/[0.05] rounded-lg transition-colors flex items-center justify-center"
             >
-              <span className="material-symbols-outlined text-[18px]">logout</span>
-              Logout
+              <span className="material-symbols-outlined text-[19px]">logout</span>
             </button>
           </div>
         </div>
 
         {/* Top Bar — Mobile */}
-        <div className="md:hidden sticky top-0 z-30 flex items-center justify-between w-full min-h-14 px-4 bg-surface/80 backdrop-blur-xl border-b border-border shadow-sm flex-shrink-0"
+        <div className="md:hidden sticky top-0 z-30 flex items-center justify-between w-full min-h-14 px-4 bg-background/80 backdrop-blur-md border-b border-border/60 flex-shrink-0"
           style={{ paddingTop: "env(safe-area-inset-top, 0px)" }}>
           <button
             type="button"
@@ -1686,11 +1675,11 @@ export default function ChatPage() {
           onScroll={handleMessagesScroll}
           className="flex-1 overflow-y-auto w-full flex flex-col"
         >
-          <div className="p-3 md:p-8 flex-1 flex flex-col gap-4 max-w-2xl mx-auto w-full">
+          <div className="px-4 md:px-6 py-6 flex-1 flex flex-col gap-6 max-w-2xl mx-auto w-full">
 
           {/* VERIFICATION BANNER */}
           {user && !user.isVerified && (
-            <div className="flex items-center gap-3 px-4 py-2.5 bg-amber-50 border border-amber-200 rounded-xl text-[12px] text-amber-800">
+            <div className="flex items-center gap-3 px-3.5 py-2 bg-amber-50/70 border border-amber-200/70 rounded-lg text-[12px] text-amber-800">
               <span className="material-symbols-outlined text-amber-600 text-[18px] flex-shrink-0">mail_outline</span>
               <p className="flex-1">Please verify your email. <span className="text-amber-600/70">Check your inbox.</span></p>
               <button
@@ -1711,19 +1700,11 @@ export default function ChatPage() {
 
           {/* EMPTY STATE */}
           {messages.length === 0 && (
-            <div className="flex-1 flex flex-col items-center justify-center text-center py-12 md:py-20">
-              <div className="w-14 h-14 md:w-16 md:h-16 rounded-full bg-foreground/5 flex items-center justify-center mb-3 md:mb-4">
-                <span className="material-symbols-outlined text-[28px] md:text-[32px] text-foreground" style={{ fontVariationSettings: "'FILL' 1" }}>eco</span>
-              </div>
-              <h2 className="font-headline-sm text-[22px] md:text-[26px] text-foreground mb-2 leading-tight px-4">How can I assist today?</h2>
-              <p className="font-body-md text-[14px] md:text-[15px] text-on-surface-variant mb-2 max-w-lg px-4">
-                Powered by {activeModelLabel}
-                {activeModel?.description ? ` - ${activeModel.description}` : "."}
-              </p>
-              <p className="text-[11px] md:text-[12px] text-on-surface-variant/60 mb-6 md:mb-8 max-w-md px-4">
-                Attach a PDF, Markdown, TXT or code file below to chat with your own documents.
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:gap-3 w-full px-2 md:px-0">
+            <div className="flex-1 flex flex-col items-center justify-center text-center py-16 md:py-24">
+              <span className="material-symbols-outlined text-[24px] text-on-surface-variant/50 mb-3" style={{ fontVariationSettings: "'FILL' 1" }}>spa</span>
+              <h2 className="text-[20px] md:text-[22px] text-foreground mb-1.5 leading-tight">How can I help?</h2>
+              <p className="text-[12px] text-on-surface-variant/60 mb-8">{activeModelLabel}</p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 w-full">
                 {[
                   { icon: "code", title: "Explain JavaScript promises", prompt: "Explain JavaScript promises in simple terms with examples." },
                   { icon: "fitness_center", title: "Create a workout plan", prompt: "Create a 3-day beginner workout plan focusing on core strength." },
@@ -1737,13 +1718,16 @@ export default function ChatPage() {
                       setInput(s.prompt);
                       composerRef.current?.focus();
                     }}
-                    className="bg-background/50 backdrop-blur-[20px] border border-border shadow-[0_10px_40px_-10px_rgba(27,48,34,0.08)] p-3 md:p-4 rounded-2xl text-left hover:bg-background/70 transition-all duration-300 group flex flex-col gap-1.5"
+                    className="border border-border/70 p-3 rounded-xl text-left hover:bg-foreground/[0.03] transition-colors flex items-center gap-2.5"
                   >
-                    <span className="material-symbols-outlined text-[18px] md:text-[20px] text-on-surface-variant group-hover:text-foreground transition-colors">{s.icon}</span>
-                    <h3 className="font-label-md text-[13px] md:text-[14px] text-on-surface">{s.title}</h3>
+                    <span className="material-symbols-outlined text-[17px] text-on-surface-variant/60">{s.icon}</span>
+                    <h3 className="text-[13px] text-on-surface-variant">{s.title}</h3>
                   </button>
                 ))}
               </div>
+              <p className="text-[11px] text-on-surface-variant/45 mt-4">
+                Attach a PDF, Markdown, TXT or code file with the paperclip.
+              </p>
             </div>
           )}
 
@@ -1751,14 +1735,11 @@ export default function ChatPage() {
           {messages.map((msg, index) => (
             <div
               key={index}
-              className={`flex ${msg.role === "assistant" ? "flex-col" : "flex-row justify-end"} gap-1 md:gap-1.5`}
+              className={`flex ${msg.role === "assistant" ? "flex-col" : "flex-row justify-end"} gap-1`}
             >
               {msg.role === "assistant" && (
-                <div className="flex items-center gap-2 px-1">
-                  <div className="w-5 h-5 md:w-6 md:h-6 rounded-full bg-foreground text-background flex items-center justify-center flex-shrink-0">
-                    <span className="material-symbols-outlined text-[10px] md:text-[12px]" style={{ fontVariationSettings: "'FILL' 1" }}>spa</span>
-                  </div>
-                  <span className="text-[11px] text-on-surface-variant/40 font-medium">
+                <div className="flex items-center px-1">
+                  <span className="text-[11px] text-on-surface-variant/50 font-medium">
                     Atlas
                     {msg.modelId
                       ? ` · ${models.find((m) => m.id === msg.modelId)?.label || msg.modelId}`
@@ -1769,10 +1750,10 @@ export default function ChatPage() {
 
               <div className={`flex flex-col ${msg.role === "user" ? "max-w-[90%] md:max-w-[80%] items-end" : "w-full"}`}>
                 <div
-                  className={`px-3 md:px-4 py-2.5 rounded-2xl font-body-md text-[13px] md:text-[14px] leading-relaxed ${
+                  className={`font-body-md text-[13px] md:text-[14px] leading-relaxed ${
                     msg.role === "user"
-                      ? "bg-foreground text-background"
-                      : "bg-background/60 backdrop-blur-sm text-foreground border border-border"
+                      ? "px-4 py-2.5 rounded-2xl bg-foreground text-background"
+                      : "px-1 text-foreground"
                   }`}
                 >
                   {msg.type === "image" && msg.imageUrl ? (
@@ -1908,29 +1889,9 @@ export default function ChatPage() {
                   )}
                 </div>
 
-                {msg.role === "assistant" && msg.sources && msg.sources.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                    <span className="text-[10px] uppercase tracking-wider text-on-surface-variant/50">
-                      Sources
-                    </span>
-                    {msg.sources.map((source, sourceIndex) => (
-                      <span
-                        key={`${source.documentId}-${source.chunkIndex}-${sourceIndex}`}
-                        title={source.snippet || source.filename || source.title}
-                        className="inline-flex items-center gap-1 max-w-[220px] rounded-full border border-border bg-background/60 px-2 py-0.5 text-[10px] text-on-surface-variant"
-                      >
-                        <span className="material-symbols-outlined text-[12px]">description</span>
-                        <span className="truncate">
-                          [{sourceIndex + 1}] {source.title}
-                        </span>
-                      </span>
-                    ))}
-                  </div>
-                )}
-
                 {msg.type !== "image" &&
                   !(msg.role === "user" && editingMessageId === msg._id) && (
-                    <div className="flex items-center mt-1 self-end gap-0.5">
+                    <div className={`flex items-center mt-1 gap-0.5 opacity-60 hover:opacity-100 transition-opacity ${msg.role === "assistant" ? "self-start -ml-1.5" : "self-end -mr-1.5"}`}>
                       {msg.role === "user" && msg._id && (
                         <button
                           type="button"
@@ -1953,10 +1914,9 @@ export default function ChatPage() {
                           title="Regenerate response"
                           disabled={loading}
                           onClick={() => { void handleRegenerate(); }}
-                          className="flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-medium text-foreground/50 hover:text-foreground hover:bg-foreground/5 transition-all disabled:opacity-30"
+                          className="flex items-center p-1.5 rounded-md text-foreground/40 hover:text-foreground hover:bg-foreground/5 transition-all disabled:opacity-30"
                         >
                           <span className="material-symbols-outlined text-[15px]">refresh</span>
-                          Regenerate
                         </button>
                       )}
                       <button
@@ -1979,15 +1939,10 @@ export default function ChatPage() {
 
           {/* LOADING INDICATOR */}
           {loading && !isStreamingText && (
-            <div className="flex gap-2 md:gap-3 justify-start">
-              <div className="w-7 h-7 md:w-8 md:h-8 rounded-full bg-foreground text-background flex items-center justify-center flex-shrink-0">
-                <span className="material-symbols-outlined text-[14px] md:text-[16px]" style={{ fontVariationSettings: "'FILL' 1" }}>spa</span>
-              </div>
-              <div className="bg-white/60 backdrop-blur-sm border border-border rounded-2xl rounded-tl-sm px-3 md:px-3.5 py-2 flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-on-surface-variant animate-bounce [animation-delay:0ms]" />
-                <span className="w-2 h-2 rounded-full bg-on-surface-variant animate-bounce [animation-delay:150ms]" />
-                <span className="w-2 h-2 rounded-full bg-on-surface-variant animate-bounce [animation-delay:300ms]" />
-              </div>
+            <div className="flex items-center gap-1.5 px-1 py-1">
+              <span className="w-1.5 h-1.5 rounded-full bg-on-surface-variant/60 animate-bounce [animation-delay:0ms]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-on-surface-variant/60 animate-bounce [animation-delay:150ms]" />
+              <span className="w-1.5 h-1.5 rounded-full bg-on-surface-variant/60 animate-bounce [animation-delay:300ms]" />
             </div>
           )}
 
@@ -2002,7 +1957,7 @@ export default function ChatPage() {
               {documents.map((doc) => (
                 <div
                   key={doc._id}
-                  className="inline-flex items-center gap-1.5 max-w-[230px] rounded-full border border-border bg-background/70 backdrop-blur-sm px-2.5 py-1 text-[11px] text-on-surface-variant"
+                  className="inline-flex items-center gap-1.5 max-w-[230px] rounded-lg border border-border/70 px-2 py-1 text-[11px] text-on-surface-variant"
                 >
                   <span className="material-symbols-outlined text-[14px] text-foreground/70 flex-shrink-0">
                     {getDocumentIcon(doc.kind)}
@@ -2033,7 +1988,7 @@ export default function ChatPage() {
                 </div>
               ))}
               {uploadingDocument && (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/70 px-2.5 py-1 text-[11px] text-on-surface-variant">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 px-2 py-1 text-[11px] text-on-surface-variant">
                   <span className="w-3 h-3 border-2 border-foreground/25 border-t-foreground rounded-full animate-spin" />
                   Indexing document...
                 </span>
@@ -2041,15 +1996,15 @@ export default function ChatPage() {
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-2 mb-2 px-1">
-            <label className="flex items-center gap-1.5 bg-background/60 backdrop-blur-sm border border-border rounded-full pl-2.5 pr-1 py-1.5 text-[11px] font-medium text-on-surface-variant hover:border-foreground/30 transition-colors">
-              <span className="material-symbols-outlined text-[15px]">memory</span>
+          <div className="flex flex-wrap items-center gap-1 mb-1.5 px-1 text-on-surface-variant/70">
+            <label className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium hover:text-foreground hover:bg-foreground/[0.04] transition-colors">
+              <span className="material-symbols-outlined text-[14px]">memory</span>
               <select
                 value={selectedModel}
                 onChange={(e) => handleModelChange(e.target.value)}
                 disabled={loading}
                 aria-label="AI model"
-                className="bg-transparent border-none outline-none focus:ring-0 text-[11px] font-semibold text-foreground cursor-pointer max-w-[150px] disabled:opacity-50"
+                className="bg-transparent border-none outline-none focus:ring-0 text-[11px] font-medium text-current cursor-pointer max-w-[150px] disabled:opacity-50"
               >
                 {models.map((m) => (
                   <option key={m.id} value={m.id} className="bg-background text-foreground">
@@ -2062,12 +2017,12 @@ export default function ChatPage() {
               type="button"
               onClick={openPersonaModal}
               disabled={loading}
-              className="flex items-center gap-1.5 bg-background/60 backdrop-blur-sm border border-border rounded-full px-2.5 py-1.5 text-[11px] font-medium text-on-surface-variant hover:text-foreground hover:border-foreground/30 transition-colors disabled:opacity-50"
+              className="flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-medium hover:text-foreground hover:bg-foreground/[0.04] transition-colors disabled:opacity-50"
               title="Choose assistant persona"
             >
-              <span className="material-symbols-outlined text-[15px]">{activePersona?.icon || "tune"}</span>
+              <span className="material-symbols-outlined text-[14px]">{activePersona?.icon || "tune"}</span>
               {activePersona?.name || "Atlas"}
-              <span className="material-symbols-outlined text-[14px] opacity-50">expand_more</span>
+              <span className="material-symbols-outlined text-[13px] opacity-50">expand_more</span>
             </button>
             {selectedPersona === "custom" && customPrompt.trim() && (
               <span className="hidden sm:inline text-[10px] text-on-surface-variant/50 truncate max-w-[220px]" title={customPrompt}>
@@ -2076,8 +2031,8 @@ export default function ChatPage() {
             )}
           </div>
 
-          <div className="bg-background/50 backdrop-blur-[20px] border border-border shadow-[0_10px_40px_-10px_rgba(27,48,34,0.08)] rounded-[20px] p-1.5 flex items-end gap-1 focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/10 transition-all duration-300">
-            <div className="flex items-center gap-0.5 mb-0.5 ml-1">
+          <div className="bg-background border border-border/80 rounded-2xl p-1.5 flex items-end gap-1 focus-within:border-foreground/40 transition-colors">
+            <div className="flex items-center gap-0.5 mb-0.5 ml-0.5">
               <input
                 ref={documentInputRef}
                 type="file"
@@ -2093,9 +2048,9 @@ export default function ChatPage() {
                 disabled={uploadingDocument || loading}
                 aria-label="Upload document"
                 title="Upload document (PDF, Markdown, TXT, code) — max 10 MB"
-                className="p-2.5 md:p-2 text-on-surface-variant hover:text-foreground hover:bg-background/60 transition-all flex-shrink-0 rounded-full disabled:opacity-40"
+                className="p-2 text-on-surface-variant/70 hover:text-foreground hover:bg-foreground/[0.05] transition-colors flex-shrink-0 rounded-lg disabled:opacity-40"
               >
-                <span className="material-symbols-outlined text-[20px] md:text-[22px]">
+                <span className="material-symbols-outlined text-[19px]">
                   {uploadingDocument ? "hourglass_top" : "attach_file"}
                 </span>
               </button>
@@ -2103,10 +2058,10 @@ export default function ChatPage() {
                 type="button"
                 onClick={() => setShowImageModal(true)}
                 aria-label="Generate image"
-                className="p-2.5 md:p-2 text-on-surface-variant hover:text-foreground hover:bg-background/60 transition-all flex-shrink-0 rounded-full"
+                className="p-2 text-on-surface-variant/70 hover:text-foreground hover:bg-foreground/[0.05] transition-colors flex-shrink-0 rounded-lg"
                 title="Generate Image"
               >
-                <span className="material-symbols-outlined text-[20px] md:text-[22px]">image</span>
+                <span className="material-symbols-outlined text-[19px]">image</span>
               </button>
             </div>
 
@@ -2129,9 +2084,9 @@ export default function ChatPage() {
                 onClick={handleStopStreaming}
                 title="Stop generating"
                 aria-label="Stop generating"
-                className="p-2.5 bg-foreground text-background rounded-[14px] hover:bg-foreground/90 transition-colors flex-shrink-0 shadow-sm flex items-center justify-center mb-0.5 mr-0.5"
+                className="p-2 bg-foreground text-background rounded-xl hover:bg-foreground/90 transition-colors flex-shrink-0 flex items-center justify-center mb-0.5 mr-0.5"
               >
-                <span className="material-symbols-outlined text-[20px] md:text-[22px]">stop</span>
+                <span className="material-symbols-outlined text-[19px]">stop</span>
               </button>
             ) : (
               <button
@@ -2140,14 +2095,14 @@ export default function ChatPage() {
                 disabled={!input.trim()}
                 title="Send message"
                 aria-label="Send message"
-                className="p-2.5 bg-foreground text-background rounded-[14px] hover:bg-foreground/90 transition-colors flex-shrink-0 shadow-sm flex items-center justify-center mb-0.5 mr-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+                className="p-2 bg-foreground text-background rounded-xl hover:bg-foreground/90 transition-colors flex-shrink-0 flex items-center justify-center mb-0.5 mr-0.5 disabled:opacity-30 disabled:cursor-not-allowed"
               >
-                <span className="material-symbols-outlined text-[20px] md:text-[22px]">arrow_upward</span>
+                <span className="material-symbols-outlined text-[19px]">arrow_upward</span>
               </button>
             )}
           </div>
-          <p className="text-center font-label-sm text-[10px] md:text-[11px] text-on-surface-variant mt-1.5 md:mt-2 opacity-70">
-            Atlas uses {activeModelLabel} via {activeModelProvider}. Verify important information independently.
+          <p className="text-center text-[10px] md:text-[11px] text-on-surface-variant/50 mt-2">
+            Atlas can make mistakes. Verify important information.
           </p>
         </div>
       </main>
