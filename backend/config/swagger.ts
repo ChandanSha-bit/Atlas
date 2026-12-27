@@ -52,9 +52,15 @@ const options: swaggerJsdoc.Options = {
                   content: { type: 'string' },
                   type: { type: 'string', enum: ['text', 'image'] },
                   imageUrl: { type: 'string' },
+                  modelId: { type: 'string' },
                 },
               },
             },
+            modelId: { type: 'string' },
+            persona: { type: 'string' },
+            systemPrompt: { type: 'string' },
+            contextSummary: { type: 'string' },
+            summarizedCount: { type: 'integer' },
             lastActive: { type: 'string', format: 'date-time' },
             createdAt: { type: 'string', format: 'date-time' },
           },
@@ -213,9 +219,61 @@ const options: swaggerJsdoc.Options = {
           security: [{ bearerAuth: [] }],
           requestBody: {
             required: true,
-            content: { 'application/json': { schema: { type: 'object', properties: { message: { type: 'string' }, chatId: { type: 'string' } } } } },
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string' },
+                    chatId: { type: 'string' },
+                    model: { type: 'string', description: 'Model ID from /api/chat/options (defaults to llama-3.3-70b-versatile)' },
+                    persona: { type: 'string', description: 'Persona ID from /api/chat/options (defaults to default)' },
+                    systemPrompt: { type: 'string', description: 'Custom instructions (required with persona=custom, max 2000 chars)' },
+                  },
+                },
+              },
+            },
           },
-          responses: { 200: { description: 'AI response' }, 403: { description: 'Energy depleted' } },
+          responses: { 200: { description: 'AI response' }, 400: { description: 'Invalid model, persona, or instructions' }, 403: { description: 'Energy depleted' } },
+        },
+      },
+      '/api/chat/stream': {
+        post: {
+          tags: ['Chat'],
+          summary: 'Send a message and stream the AI response over SSE',
+          description: 'Returns text/event-stream. Each event is `data: {"type": ...}` where type is meta (chatId, model, persona), delta (content), done (chatId, energy), or error (message).',
+          security: [{ bearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    message: { type: 'string' },
+                    chatId: { type: 'string' },
+                    model: { type: 'string' },
+                    persona: { type: 'string' },
+                    systemPrompt: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            200: { description: 'SSE stream of meta, delta, done, and error events', content: { 'text/event-stream': { schema: { type: 'string' } } } },
+            400: { description: 'Invalid model, persona, or instructions' },
+            403: { description: 'Energy depleted' },
+            404: { description: 'Chat not found' },
+          },
+        },
+      },
+      '/api/chat/options': {
+        get: {
+          tags: ['Chat'],
+          summary: 'List available AI models and personas',
+          security: [{ bearerAuth: [] }],
+          responses: { 200: { description: 'Available models, personas and defaults' } },
         },
       },
       '/api/chat/save-image': {
@@ -252,6 +310,34 @@ const options: swaggerJsdoc.Options = {
           security: [{ bearerAuth: [] }],
           parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
           responses: { 200: { description: 'Chat deleted' } },
+        },
+      },
+      '/api/chat/{id}/settings': {
+        patch: {
+          tags: ['Chat'],
+          summary: 'Update model, persona, or custom instructions for a chat',
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  properties: {
+                    model: { type: 'string' },
+                    persona: { type: 'string' },
+                    systemPrompt: { type: 'string', maxLength: 2000 },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            200: { description: 'Chat settings updated' },
+            400: { description: 'Invalid model, persona, or instructions' },
+            404: { description: 'Chat not found' },
+          },
         },
       },
       '/api/user/update-details': {

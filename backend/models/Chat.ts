@@ -1,4 +1,6 @@
 import mongoose, { Schema, Document } from 'mongoose';
+import { DEFAULT_MODEL_ID } from '../services/ai/models';
+import { DEFAULT_PERSONA_ID } from '../services/ai/personas';
 
 export interface IMessageSubdoc {
   _id?: string;
@@ -6,6 +8,7 @@ export interface IMessageSubdoc {
   content: string;
   type?: 'text' | 'image';
   imageUrl?: string;
+  modelId?: string;
   timestamp?: Date;
 }
 
@@ -13,6 +16,11 @@ export interface IChatDocument extends Document {
   user: mongoose.Types.ObjectId;
   title: string;
   messages: IMessageSubdoc[];
+  modelId: string;
+  persona: string;
+  systemPrompt: string;
+  contextSummary: string;
+  summarizedCount: number;
   lastActive: Date;
 }
 
@@ -45,12 +53,36 @@ const ChatSchema = new Schema<IChatDocument>({
       imageUrl: {
         type: String,
       },
+      modelId: {
+        type: String,
+      },
       timestamp: {
         type: Date,
         default: Date.now,
       },
     },
   ],
+  modelId: {
+    type: String,
+    default: DEFAULT_MODEL_ID,
+  },
+  persona: {
+    type: String,
+    default: DEFAULT_PERSONA_ID,
+  },
+  systemPrompt: {
+    type: String,
+    default: '',
+    maxlength: 2000,
+  },
+  contextSummary: {
+    type: String,
+    default: '',
+  },
+  summarizedCount: {
+    type: Number,
+    default: 0,
+  },
   lastActive: {
     type: Date,
     default: Date.now,

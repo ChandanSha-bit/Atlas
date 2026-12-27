@@ -53,9 +53,11 @@ mock.module('../utils/logger', () => ({
 let sendMessage: typeof import('../controllers/chatController').sendMessage;
 let streamMessage: typeof import('../controllers/chatController').streamMessage;
 let getChatById: typeof import('../controllers/chatController').getChatById;
+let getChatOptions: typeof import('../controllers/chatController').getChatOptions;
+let updateChatSettings: typeof import('../controllers/chatController').updateChatSettings;
 
 beforeAll(async () => {
-  ({ sendMessage, streamMessage, getChatById } = await import('../controllers/chatController'));
+  ({ sendMessage, streamMessage, getChatById, getChatOptions, updateChatSettings } = await import('../controllers/chatController'));
 });
 
 function createMockRes() {
@@ -147,6 +149,64 @@ describe('chatController', () => {
       expect(mockClearPattern).toHaveBeenCalledWith('chats:user-1:*');
       expect(mockDelCache).toHaveBeenCalledWith('chat:user-1:chat-1');
     });
+
+    it('routes to the requested model and applies persona system prompt', async () => {
+      const savedChat = {
+        _id: 'chat-2',
+        user: { toString: () => 'user-1' },
+        title: '',
+        messages: [] as any[],
+        lastActive: new Date(),
+        save: mock(async () => {}),
+      };
+      mockChatCreate.mockResolvedValueOnce(savedChat);
+
+      const req: any = {
+        body: { message: 'Write a function', model: 'qwen-2.5-coder-32b', persona: 'coder' },
+        user: { _id: 'user-1', id: 'user-1', subscriptionTier: 'free', energy: 100 },
+      };
+      const res = createMockRes();
+
+      await sendMessage(req, res);
+
+      expect(res.statusCode).toBe(200);
+      expect(mockChatCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ modelId: 'qwen-2.5-coder-32b', persona: 'coder' })
+      );
+      expect(savedChat.messages[1].modelId).toBe('qwen-2.5-coder-32b');
+
+      const callArg = (mockGroqCreate.mock.calls[0] as any)[0];
+      expect(callArg.model).toBe('qwen-2.5-coder-32b');
+      expect(callArg.messages[0].role).toBe('system');
+      expect(callArg.messages[0].content).toContain('software engineer');
+    });
+
+    it('rejects unavailable models with 400', async () => {
+      const req: any = {
+        body: { message: 'Hi', model: 'unknown-model' },
+        user: { _id: 'user-1', id: 'user-1', subscriptionTier: 'free', energy: 100 },
+      };
+      const res = createMockRes();
+
+      await sendMessage(req, res);
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.success).toBe(false);
+      expect(mockGroqCreate).not.toHaveBeenCalled();
+    });
+
+    it('rejects a custom persona without instructions', async () => {
+      const req: any = {
+        body: { message: 'Hi', persona: 'custom' },
+        user: { _id: 'user-1', id: 'user-1', subscriptionTier: 'free', energy: 100 },
+      };
+      const res = createMockRes();
+
+      await sendMessage(req, res);
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.message).toContain('Custom persona');
+    });
   });
 
   describe('streamMessage', () => {
@@ -194,6 +254,182 @@ describe('chatController', () => {
       expect(mockClearPattern).toHaveBeenCalledWith('chats:user-1:*');
       expect(mockDelCache).toHaveBeenCalledWith('chat:user-1:chat-stream-1');
     });
+
+    it('streams with selected model and custom persona instructions', async () => {
+      const savedChat = {
+        _id: 'chat-stream-2',
+        user: { toString: () => 'user-1' },
+        title: '',
+        messages: [] as any[],
+        modelId: 'llama-3.1-8b-instant',
+        persona: 'custom',
+        systemPrompt: 'Always answer like a pirate.',
+        contextSummary: '',
+        summarizedCount: 0,
+        lastActive: new Date(),
+        save: mock(async () => {}),
+      };
+      mockChatCreate.mockResolvedValueOnce(savedChat);
+      mockGroqCreate.mockResolvedValueOnce((async function* () {
+        yield { choices: [{ delta: { content: 'Pirate reply' } }] };
+      })() as any);
+
+      const chunks: string[] = [];
+      const req: any = {
+        body: {
+          message: 'Ahoy',
+          model: 'llama-3.1-8b-instant',
+          persona: 'custom',
+          systemPrompt: 'Always answer like a pirate.',
+        },
+        user: { _id: 'user-1', id: 'user-1', subscriptionTier: 'free', energy: 100 },
+        on: () => {},
+        off: () => {},
+      };
+      const res: any = {
+        statusCode: 200,
+        headersSent: false,
+        writableEnded: false,
+        setHeader: () => {},
+        flushHeaders() { this.headersSent = true; },
+        write(data: string) { chunks.push(data); },
+        end() { this.writableEnded = true; },
+        status(code: number) { this.statusCode = code; return this; },
+        json(payload: any) { this.body = payload; return this; },
+      };
+
+      await streamMessage(req, res);
+
+      const callArg = (mockGroqCreate.mock.calls[0] as any)[0];
+      expect(callArg.model).toBe('llama-3.1-8b-instant');
+      expect(callArg.messages[0]).toEqual({ role: 'system', content: 'Always answer like a pirate.' });
+      expect(chunks.some((c) => c.includes('"type":"meta"') && c.includes('"model":"llama-3.1-8b-instant"'))).toBe(true);
+      expect(chunks.some((c) => c.includes('"type":"meta"') && c.includes('"persona":"custom"'))).toBe(true);
+      expect(savedChat.messages[1].modelId).toBe('llama-3.1-8b-instant');
+    });
+
+    it('stops when the client disconnects and keeps the partial response', async () => {
+      const savedChat = {
+        _id: 'chat-stream-abort',
+        user: { toString: () => 'user-1' },
+        title: '',
+        messages: [] as any[],
+        lastActive: new Date(),
+        save: mock(async () => {}),
+      };
+      mockChatCreate.mockResolvedValueOnce(savedChat);
+      mockGroqCreate.mockResolvedValueOnce((async function* () {
+        yield { choices: [{ delta: { content: 'Partial ' } }] };
+        yield { choices: [{ delta: { content: 'should not arrive' } }] };
+      })() as any);
+
+      const chunks: string[] = [];
+      let closeHandler: (() => void) | undefined;
+      const req: any = {
+        body: { message: 'Stream and stop' },
+        user: { _id: 'user-1', id: 'user-1', subscriptionTier: 'free', energy: 100 },
+        on: () => {},
+        off: () => {},
+      };
+      const res: any = {
+        statusCode: 200,
+        headersSent: false,
+        writableEnded: false,
+        setHeader: () => {},
+        flushHeaders() { this.headersSent = true; },
+        on(event: string, cb: () => void) {
+          if (event === 'close') closeHandler = cb;
+        },
+        off() {},
+        write(data: string) {
+          chunks.push(data);
+          if (data.includes('"type":"delta"') && closeHandler) {
+            closeHandler();
+          }
+        },
+        end() { this.writableEnded = true; },
+        status(code: number) { this.statusCode = code; return this; },
+        json(payload: any) { this.body = payload; return this; },
+      };
+
+      await streamMessage(req, res);
+
+      expect(res.writableEnded).toBe(true);
+      expect(savedChat.messages.length).toBe(2);
+      expect(savedChat.messages[1].content).toBe('Partial ');
+      expect(chunks.some((c) => c.includes('should not arrive'))).toBe(false);
+      expect(chunks.some((c) => c.includes('"type":"done"'))).toBe(false);
+    });
+
+    it('summarizes older turns when the conversation exceeds the context budget', async () => {
+      const previousBudget = process.env.CONTEXT_TOKEN_BUDGET;
+      process.env.CONTEXT_TOKEN_BUDGET = '500';
+      try {
+        const history = Array.from({ length: 12 }, (_, i) => ({
+          role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+          content: `Turn ${i}: ${'conversation detail '.repeat(10)}`,
+        }));
+        const savedChat = {
+          _id: 'chat-stream-3',
+          user: { toString: () => 'user-1' },
+          title: 'Long chat',
+          messages: [...history],
+          modelId: 'llama-3.3-70b-versatile',
+          persona: 'default',
+          systemPrompt: '',
+          contextSummary: '',
+          summarizedCount: 0,
+          lastActive: new Date(),
+          save: mock(async () => {}),
+        };
+        mockChatFindById.mockResolvedValueOnce(savedChat);
+
+        // First call: rolling summary completion (non-streaming). Second: streamed reply.
+        mockGroqCreate.mockResolvedValueOnce({
+          choices: [{ message: { content: 'Earlier turns covered conversation details.' } }],
+        } as any);
+        mockGroqCreate.mockResolvedValueOnce((async function* () {
+          yield { choices: [{ delta: { content: 'Answer' } }] };
+        })() as any);
+
+        const chunks: string[] = [];
+        const req: any = {
+          body: { message: 'Next question', chatId: 'chat-stream-3' },
+          user: { _id: 'user-1', id: 'user-1', subscriptionTier: 'free', energy: 100 },
+          on: () => {},
+          off: () => {},
+        };
+        const res: any = {
+          statusCode: 200,
+          headersSent: false,
+          writableEnded: false,
+          setHeader: () => {},
+          flushHeaders() { this.headersSent = true; },
+          write(data: string) { chunks.push(data); },
+          end() { this.writableEnded = true; },
+          status(code: number) { this.statusCode = code; return this; },
+          json(payload: any) { this.body = payload; return this; },
+        };
+
+        await streamMessage(req, res);
+
+        expect(mockGroqCreate.mock.calls.length).toBe(2);
+        const summaryCall = (mockGroqCreate.mock.calls[0] as any)[0];
+        const streamCall = (mockGroqCreate.mock.calls[1] as any)[0];
+        expect(summaryCall.model).toBe('llama-3.1-8b-instant');
+        expect(summaryCall.stream).toBeUndefined();
+        expect(streamCall.stream).toBe(true);
+        expect(streamCall.messages[0].role).toBe('system');
+        expect(streamCall.messages[0].content).toContain('Earlier turns covered conversation details.');
+        expect(savedChat.contextSummary).toBe('Earlier turns covered conversation details.');
+        expect(savedChat.summarizedCount).toBeGreaterThan(0);
+        expect(savedChat.messages[savedChat.messages.length - 1].content).toBe('Answer');
+        expect(chunks.some((c) => c.includes('"type":"done"'))).toBe(true);
+      } finally {
+        if (previousBudget === undefined) delete process.env.CONTEXT_TOKEN_BUDGET;
+        else process.env.CONTEXT_TOKEN_BUDGET = previousBudget;
+      }
+    });
   });
 
   describe('getChatById', () => {
@@ -215,6 +451,52 @@ describe('chatController', () => {
       expect(mockGetCache).toHaveBeenCalledWith('chat:user-1:chat-99');
       expect(res.statusCode).toBe(404);
       expect(mockSetCache).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('getChatOptions', () => {
+    it('returns models, personas and defaults', async () => {
+      const req: any = {};
+      const res = createMockRes();
+
+      await getChatOptions(req, res);
+
+      expect(res.statusCode).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.models.length).toBeGreaterThan(0);
+      expect(res.body.data.personas.some((p: any) => p.id === 'custom')).toBe(true);
+      expect(res.body.data.defaultModel).toBe('llama-3.3-70b-versatile');
+    });
+  });
+
+  describe('updateChatSettings', () => {
+    it('updates and persists model and persona settings', async () => {
+      const chat: any = {
+        _id: 'chat-7',
+        user: { toString: () => 'user-1' },
+        modelId: 'llama-3.3-70b-versatile',
+        persona: 'default',
+        systemPrompt: '',
+        save: mock(async () => {}),
+      };
+      mockChatFindById.mockResolvedValueOnce(chat);
+
+      const req: any = {
+        params: { id: 'chat-7' },
+        body: { model: 'llama-3.1-8b-instant', persona: 'custom', systemPrompt: 'Answer with haikus.' },
+        user: { _id: 'user-1', id: 'user-1' },
+      };
+      const res = createMockRes();
+
+      await updateChatSettings(req, res);
+
+      expect(res.statusCode).toBe(200);
+      expect(chat.modelId).toBe('llama-3.1-8b-instant');
+      expect(chat.persona).toBe('custom');
+      expect(chat.systemPrompt).toBe('Answer with haikus.');
+      expect(chat.save).toHaveBeenCalled();
+      expect(mockClearPattern).toHaveBeenCalledWith('chats:user-1:*');
+      expect(mockDelCache).toHaveBeenCalledWith('chat:user-1:chat-7');
     });
   });
 });

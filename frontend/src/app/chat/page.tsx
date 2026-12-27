@@ -19,12 +19,102 @@ interface Message {
   content: string;
   type?: "text" | "image";
   imageUrl?: string;
+  modelId?: string;
 }
 
 interface Chat {
   _id: string;
   title?: string;
   messages: Message[];
+  modelId?: string;
+  persona?: string;
+  systemPrompt?: string;
+}
+
+interface ModelOption {
+  id: string;
+  label: string;
+  description: string;
+  provider: string;
+  capability: string;
+}
+
+interface PersonaOption {
+  id: string;
+  name: string;
+  description: string;
+  icon: string;
+}
+
+interface StreamEvent {
+  type: "meta" | "delta" | "done" | "error";
+  chatId?: string;
+  content?: string;
+  energy?: number;
+  message?: string;
+  model?: string;
+  persona?: string;
+}
+
+const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
+const DEFAULT_MODEL_ID = "llama-3.3-70b-versatile";
+const DEFAULT_PERSONA_ID = "default";
+
+const FALLBACK_MODELS: ModelOption[] = [
+  { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B", description: "Balanced flagship model.", provider: "groq", capability: "balanced" },
+  { id: "llama-3.1-8b-instant", label: "Llama 3.1 8B Instant", description: "Fastest responses.", provider: "groq", capability: "fast" },
+  { id: "deepseek-r1-distill-llama-70b", label: "DeepSeek R1 Distill 70B", description: "Step-by-step reasoning.", provider: "groq", capability: "reasoning" },
+  { id: "qwen-2.5-coder-32b", label: "Qwen 2.5 Coder 32B", description: "Code generation and debugging.", provider: "groq", capability: "coding" },
+];
+
+const FALLBACK_PERSONAS: PersonaOption[] = [
+  { id: "default", name: "Atlas", description: "Balanced, helpful creative partner.", icon: "spa" },
+  { id: "coder", name: "Code Architect", description: "Senior engineer for code, debugging and architecture.", icon: "code" },
+  { id: "writer", name: "Wordsmith", description: "Editor and writer for polished, expressive prose.", icon: "edit_note" },
+  { id: "analyst", name: "Analyst", description: "Structured thinker for research and insight.", icon: "query_stats" },
+  { id: "tutor", name: "Mentor", description: "Patient teacher who explains step by step.", icon: "school" },
+  { id: "custom", name: "Custom", description: "Your own custom instructions.", icon: "tune" },
+];
+
+async function consumeSse(response: Response, onEvent: (event: StreamEvent) => void) {
+  const reader = response.body?.getReader();
+  if (!reader) {
+    throw new Error("Streaming is not supported in this browser.");
+  }
+  const decoder = new TextDecoder();
+  let buffer = "";
+
+  const emit = (rawEvent: string) => {
+    const data = rawEvent
+      .split(/\r?\n/)
+      .filter((line) => line.startsWith("data:"))
+      .map((line) => line.slice(5).trimStart())
+      .join("\n");
+    if (!data) return;
+    try {
+      onEvent(JSON.parse(data) as StreamEvent);
+    } catch {
+      // Ignore malformed SSE payloads
+    }
+  };
+
+  try {
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      let match: RegExpExecArray | null;
+      while ((match = /\r?\n\r?\n/.exec(buffer))) {
+        const rawEvent = buffer.slice(0, match.index);
+        buffer = buffer.slice(match.index + match[0].length);
+        emit(rawEvent);
+      }
+    }
+    if (buffer.trim()) emit(buffer);
+  } finally {
+    reader.releaseLock();
+  }
 }
 
 export default function ChatPage() {
@@ -54,6 +144,20 @@ export default function ChatPage() {
 
   // Delete confirmation state
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+
+  // Model & persona state
+  const [models, setModels] = useState<ModelOption[]>(FALLBACK_MODELS);
+  const [personas, setPersonas] = useState<PersonaOption[]>(FALLBACK_PERSONAS);
+  const [selectedModel, setSelectedModel] = useState(DEFAULT_MODEL_ID);
+  const [selectedPersona, setSelectedPersona] = useState(DEFAULT_PERSONA_ID);
+  const [customPrompt, setCustomPrompt] = useState("");
+  const [showPersonaModal, setShowPersonaModal] = useState(false);
+  const [personaPick, setPersonaPick] = useState(DEFAULT_PERSONA_ID);
+  const [personaDraft, setPersonaDraft] = useState("");
+  const [savingPersona, setSavingPersona] = useState(false);
+  const [isStreamingText, setIsStreamingText] = useState(false);
+  const loadingHistoryRef = useRef(false);
+  const abortStreamRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const handleOutsideClick = () => {
@@ -126,7 +230,8 @@ export default function ChatPage() {
 
   // --- LOAD CHAT HISTORY (On Mount + Pagination) ---
   const fetchHistory = useCallback(async (page = 1, append = false) => {
-    if (loadingHistory) return;
+    if (loadingHistoryRef.current) return;
+    loadingHistoryRef.current = true;
     setLoadingHistory(true);
     try {
       const res = await api.get(`/chat?page=${page}&limit=30`);
@@ -137,9 +242,10 @@ export default function ChatPage() {
     } catch {
       // Silently fail
     } finally {
+      loadingHistoryRef.current = false;
       setLoadingHistory(false);
     }
-  }, [loadingHistory]);
+  }, []);
 
   const loadMoreHistory = useCallback(() => {
     if (!loadingHistory && hasMoreHistory) {
@@ -151,48 +257,250 @@ export default function ChatPage() {
     if (user) fetchHistory(1);
   }, [user, fetchHistory]);
 
+  // --- LOAD AVAILABLE MODELS & PERSONAS ---
+  useEffect(() => {
+    if (!user) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await api.get("/chat/options");
+        if (cancelled) return;
+        const options = res.data?.data;
+        if (Array.isArray(options?.models) && options.models.length > 0) {
+          setModels(options.models);
+        }
+        if (Array.isArray(options?.personas) && options.personas.length > 0) {
+          setPersonas(options.personas);
+        }
+        if (typeof options?.defaultModel === "string") {
+          setSelectedModel((prev) => (prev === DEFAULT_MODEL_ID ? options.defaultModel : prev));
+        }
+      } catch {
+        // Keep fallback model/persona lists
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [user]);
+
+  // --- ABORT STREAM ON UNMOUNT ---
+  useEffect(() => {
+    return () => { abortStreamRef.current?.abort(); };
+  }, []);
+
   // --- AUTO-SCROLL ---
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // --- SEND MESSAGE HANDLER ---
+  // --- SEND MESSAGE HANDLER (SSE STREAMING) ---
   const handleSend = async () => {
-    if (!input.trim() || loading) return;
+    const trimmed = input.trim();
+    if (!trimmed || loading) return;
 
-    const userMessage: Message = { role: "user", content: input };
+    if (selectedPersona === "custom" && !customPrompt.trim()) {
+      setPersonaPick("custom");
+      setPersonaDraft("");
+      setShowPersonaModal(true);
+      toast.error("Add custom instructions for the Custom persona.");
+      return;
+    }
 
+    const userMessage: Message = { role: "user", content: trimmed };
     setMessages((prev) => [...prev, userMessage]);
     setInput("");
     setLoading(true);
+    setIsStreamingText(false);
+
+    const controller = new AbortController();
+    abortStreamRef.current = controller;
+    let streamedChatId = chatId;
+    let metaReceived = false;
+    let receivedAny = false;
+    let streamErrored = false;
+    let streamedContent = "";
+    let streamedModelId = selectedModel;
 
     try {
-      const res = await api.post("/chat", {
-        message: userMessage.content,
-        chatId: chatId,
+      const token = useAuthStore.getState().token;
+      const response = await fetch(`${API_BASE_URL}/chat/stream`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        },
+        body: JSON.stringify({
+          message: trimmed,
+          chatId: streamedChatId,
+          model: selectedModel,
+          persona: selectedPersona,
+          ...(selectedPersona === "custom" ? { systemPrompt: customPrompt.trim() } : {}),
+        }),
+        signal: controller.signal,
       });
 
-      const updatedChat = res.data.data;
-      setMessages(updatedChat.messages);
-      setChatId(updatedChat._id);
-
-      if (res.data.energy !== undefined) {
-        useAuthStore.getState().updateEnergy(res.data.energy);
+      if (!response.ok) {
+        let errorMessage = "Neural link failed. Please try again.";
+        try {
+          const body = await response.json();
+          if (body?.message) errorMessage = body.message;
+        } catch {
+          // Ignore non-JSON error bodies
+        }
+        throw new Error(errorMessage);
       }
 
-      setChatHistory((prev) => {
-        const exists = prev.find((c) => c._id === updatedChat._id);
-        if (!exists) return [updatedChat, ...prev];
-        return prev;
+      await consumeSse(response, (event) => {
+        if (event.type === "meta" && event.chatId) {
+          streamedChatId = event.chatId;
+          metaReceived = true;
+          if (event.model) streamedModelId = event.model;
+          const newChatId = event.chatId;
+          setChatId(newChatId);
+          setChatHistory((prev) => {
+            const existing = prev.find((c) => c._id === newChatId);
+            if (existing) {
+              return prev.map((c) =>
+                c._id === newChatId
+                  ? { ...c, modelId: selectedModel, persona: selectedPersona }
+                  : c
+              );
+            }
+            const newChat: Chat = {
+              _id: newChatId,
+              title: trimmed.length > 60 ? trimmed.slice(0, 57) + "..." : trimmed,
+              messages: [],
+              modelId: selectedModel,
+              persona: selectedPersona,
+              systemPrompt: selectedPersona === "custom" ? customPrompt.trim() : "",
+            };
+            return [newChat, ...prev];
+          });
+        } else if (event.type === "delta" && event.content) {
+          const delta = event.content;
+          receivedAny = true;
+          streamedContent += delta;
+          if (event.model) streamedModelId = event.model;
+          setMessages((prev) => {
+            const next = [...prev];
+            const last = next[next.length - 1];
+            if (last && last.role === "assistant") {
+              next[next.length - 1] = { ...last, content: last.content + delta };
+            } else {
+              next.push({ role: "assistant", content: delta, modelId: streamedModelId });
+            }
+            return next;
+          });
+          setIsStreamingText(true);
+        } else if (event.type === "done") {
+          if (event.energy !== undefined) {
+            useAuthStore.getState().updateEnergy(event.energy);
+          }
+        } else if (event.type === "error") {
+          streamErrored = true;
+          toast.error(event.message || "Atlas ran into an error while responding.");
+        }
       });
 
+      if (!receivedAny && !streamErrored && !controller.signal.aborted) {
+        toast.error("The connection closed before Atlas responded.");
+      }
     } catch (error: any) {
-      console.error('Chat request failed:', error);
-      const errorMessage = error.response?.data?.message || error.message || 'Neural link failed. Please try again.';
-      toast.error(errorMessage);
-      setMessages((prev) => prev.slice(0, -1));
+      if (error?.name === "AbortError") {
+        // User stopped generation; keep whatever was streamed so far.
+      } else {
+        console.error("Chat request failed:", error);
+        toast.error(error?.message || "Neural link failed. Please try again.");
+        if (!receivedAny) {
+          setMessages((prev) => prev.slice(0, -1));
+          setInput((current) => (current ? current : trimmed));
+        }
+      }
     } finally {
+      if (abortStreamRef.current === controller) {
+        abortStreamRef.current = null;
+      }
+      if (streamedChatId && metaReceived) {
+        const assistantMessage: Message | null = streamedContent
+          ? { role: "assistant", content: streamedContent, modelId: streamedModelId }
+          : null;
+        setChatHistory((prev) => {
+          const existing = prev.find((c) => c._id === streamedChatId);
+          if (!existing) return prev;
+          const updated: Chat = {
+            ...existing,
+            modelId: selectedModel,
+            persona: selectedPersona,
+            messages: [
+              ...existing.messages,
+              userMessage,
+              ...(assistantMessage ? [assistantMessage] : []),
+            ],
+          };
+          return [updated, ...prev.filter((c) => c._id !== streamedChatId)];
+        });
+      }
       setLoading(false);
+      setIsStreamingText(false);
+    }
+  };
+
+  const handleStopStreaming = () => {
+    abortStreamRef.current?.abort();
+  };
+
+  // --- MODEL & PERSONA HANDLERS ---
+  const persistChatSettings = async (settings: {
+    model?: string;
+    persona?: string;
+    systemPrompt?: string;
+  }) => {
+    if (!chatId) return;
+    try {
+      await api.patch(`/chat/${chatId}/settings`, settings);
+    } catch {
+      // Non-fatal: settings are also saved with the next message.
+    }
+  };
+
+  const handleModelChange = (modelId: string) => {
+    setSelectedModel(modelId);
+    setChatHistory((prev) =>
+      prev.map((c) => (c._id === chatId ? { ...c, modelId } : c))
+    );
+    persistChatSettings({ model: modelId });
+  };
+
+  const openPersonaModal = () => {
+    setPersonaPick(selectedPersona);
+    setPersonaDraft(selectedPersona === "custom" ? customPrompt : "");
+    setShowPersonaModal(true);
+  };
+
+  const handleSavePersona = async () => {
+    if (personaPick === "custom" && !personaDraft.trim()) {
+      toast.error("Please enter custom instructions.");
+      return;
+    }
+    setSavingPersona(true);
+    const nextPrompt = personaPick === "custom" ? personaDraft.trim() : customPrompt;
+    try {
+      setSelectedPersona(personaPick);
+      if (personaPick === "custom") setCustomPrompt(nextPrompt);
+      setChatHistory((prev) =>
+        prev.map((c) =>
+          c._id === chatId
+            ? { ...c, persona: personaPick, systemPrompt: personaPick === "custom" ? nextPrompt : c.systemPrompt }
+            : c
+        )
+      );
+      await persistChatSettings({
+        persona: personaPick,
+        ...(personaPick === "custom" ? { systemPrompt: nextPrompt } : {}),
+      });
+      setShowPersonaModal(false);
+      toast.success("Persona updated.");
+    } finally {
+      setSavingPersona(false);
     }
   };
 
@@ -252,6 +560,7 @@ export default function ChatPage() {
 
   // --- NEW CHAT ---
   const handleNewChat = () => {
+    abortStreamRef.current?.abort();
     setMessages([]);
     setChatId(null);
     setInput("");
@@ -260,8 +569,12 @@ export default function ChatPage() {
 
   // --- SELECT CHAT ---
   const handleSelectChat = (chat: Chat) => {
+    abortStreamRef.current?.abort();
     setMessages(chat.messages);
     setChatId(chat._id);
+    setSelectedModel(chat.modelId || DEFAULT_MODEL_ID);
+    setSelectedPersona(chat.persona || DEFAULT_PERSONA_ID);
+    setCustomPrompt(chat.systemPrompt || "");
     setMobileSidebarOpen(false);
   };
 
@@ -494,6 +807,11 @@ export default function ChatPage() {
     );
   }
 
+  const activeModel = models.find((m) => m.id === selectedModel) || models[0];
+  const activeModelLabel = activeModel?.label || "Llama 3.3 70B";
+  const activeModelProvider = activeModel?.provider === "openai" ? "OpenAI" : "Groq";
+  const activePersona = personas.find((p) => p.id === selectedPersona) || personas[0];
+
   // --- RENDER ---
   return (
     <div className="fixed inset-0 z-50 flex overflow-hidden antialiased bg-gradient-to-br from-surface-bright to-tertiary-fixed text-on-background">
@@ -635,7 +953,8 @@ export default function ChatPage() {
               </div>
               <h2 className="font-headline-sm text-[22px] md:text-[26px] text-foreground mb-2 leading-tight px-4">How can I assist today?</h2>
               <p className="font-body-md text-[14px] md:text-[15px] text-on-surface-variant mb-6 md:mb-8 max-w-lg px-4">
-                Powered by Groq Llama 3 — the fastest AI on earth.
+                Powered by {activeModelLabel}
+                {activeModel?.description ? ` — ${activeModel.description}` : "."}
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:gap-3 w-full px-2 md:px-0">
                 {[
@@ -668,7 +987,12 @@ export default function ChatPage() {
                   <div className="w-5 h-5 md:w-6 md:h-6 rounded-full bg-foreground text-background flex items-center justify-center flex-shrink-0">
                     <span className="material-symbols-outlined text-[10px] md:text-[12px]" style={{ fontVariationSettings: "'FILL' 1" }}>spa</span>
                   </div>
-                  <span className="text-[11px] text-on-surface-variant/40 font-medium">Atlas</span>
+                  <span className="text-[11px] text-on-surface-variant/40 font-medium">
+                    Atlas
+                    {msg.modelId
+                      ? ` · ${models.find((m) => m.id === msg.modelId)?.label || msg.modelId}`
+                      : ""}
+                  </span>
                 </div>
               )}
 
@@ -756,6 +1080,9 @@ export default function ChatPage() {
                       >
                         {msg.content}
                       </ReactMarkdown>
+                      {loading && index === messages.length - 1 && (
+                        <span className="inline-block w-1.5 h-4 rounded-sm bg-foreground/50 animate-pulse ml-0.5 align-middle" />
+                      )}
                     </div>
                   ) : (
                     <span className="whitespace-pre-wrap">{msg.content}</span>
@@ -779,7 +1106,7 @@ export default function ChatPage() {
           ))}
 
           {/* LOADING INDICATOR */}
-          {loading && (
+          {loading && !isStreamingText && (
             <div className="flex gap-2 md:gap-3 justify-start">
               <div className="w-7 h-7 md:w-8 md:h-8 rounded-full bg-foreground text-background flex items-center justify-center flex-shrink-0">
                 <span className="material-symbols-outlined text-[14px] md:text-[16px]" style={{ fontVariationSettings: "'FILL' 1" }}>spa</span>
@@ -798,6 +1125,41 @@ export default function ChatPage() {
 
         {/* ========== INPUT AREA ========== */}
         <div className="p-3 md:p-6 pt-0 w-full max-w-2xl mx-auto flex-shrink-0" style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))" }}>
+          <div className="flex flex-wrap items-center gap-2 mb-2 px-1">
+            <label className="flex items-center gap-1.5 bg-background/60 backdrop-blur-sm border border-border rounded-full pl-2.5 pr-1 py-1.5 text-[11px] font-medium text-on-surface-variant hover:border-foreground/30 transition-colors">
+              <span className="material-symbols-outlined text-[15px]">memory</span>
+              <select
+                value={selectedModel}
+                onChange={(e) => handleModelChange(e.target.value)}
+                disabled={loading}
+                aria-label="AI model"
+                className="bg-transparent border-none outline-none focus:ring-0 text-[11px] font-semibold text-foreground cursor-pointer max-w-[150px] disabled:opacity-50"
+              >
+                {models.map((m) => (
+                  <option key={m.id} value={m.id} className="bg-background text-foreground">
+                    {m.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              type="button"
+              onClick={openPersonaModal}
+              disabled={loading}
+              className="flex items-center gap-1.5 bg-background/60 backdrop-blur-sm border border-border rounded-full px-2.5 py-1.5 text-[11px] font-medium text-on-surface-variant hover:text-foreground hover:border-foreground/30 transition-colors disabled:opacity-50"
+              title="Choose assistant persona"
+            >
+              <span className="material-symbols-outlined text-[15px]">{activePersona?.icon || "tune"}</span>
+              {activePersona?.name || "Atlas"}
+              <span className="material-symbols-outlined text-[14px] opacity-50">expand_more</span>
+            </button>
+            {selectedPersona === "custom" && customPrompt.trim() && (
+              <span className="hidden sm:inline text-[10px] text-on-surface-variant/50 truncate max-w-[220px]" title={customPrompt}>
+                {customPrompt}
+              </span>
+            )}
+          </div>
+
           <div className="bg-background/50 backdrop-blur-[20px] border border-border shadow-[0_10px_40px_-10px_rgba(27,48,34,0.08)] rounded-[20px] p-1.5 flex items-end gap-1 focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/10 transition-all duration-300">
             <div className="flex items-center gap-0.5 mb-0.5 ml-1">
               <button
@@ -815,21 +1177,32 @@ export default function ChatPage() {
               onKeyDown={handleKeyDown}
               disabled={loading}
               className="w-full bg-transparent border-none focus:ring-0 resize-none max-h-32 py-2.5 px-2 font-body-md text-[13px] md:text-[14px] text-on-surface placeholder:text-on-surface-variant/60 outline-none disabled:opacity-50"
-              placeholder={loading ? "Atlas is thinking..." : "Ask anything..."}
+              placeholder={loading ? (isStreamingText ? "Atlas is responding..." : "Atlas is thinking...") : "Ask anything..."}
               rows={1}
               style={{ minHeight: "44px" }}
             />
 
-            <button
-              onClick={handleSend}
-              disabled={loading || !input.trim()}
-              className="p-2.5 bg-foreground text-background rounded-[14px] hover:bg-foreground/90 transition-colors flex-shrink-0 shadow-sm flex items-center justify-center mb-0.5 mr-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
-            >
-              <span className="material-symbols-outlined text-[20px] md:text-[22px]">arrow_upward</span>
-            </button>
+            {loading ? (
+              <button
+                type="button"
+                onClick={handleStopStreaming}
+                title="Stop generating"
+                className="p-2.5 bg-foreground text-background rounded-[14px] hover:bg-foreground/90 transition-colors flex-shrink-0 shadow-sm flex items-center justify-center mb-0.5 mr-0.5"
+              >
+                <span className="material-symbols-outlined text-[20px] md:text-[22px]">stop</span>
+              </button>
+            ) : (
+              <button
+                onClick={handleSend}
+                disabled={!input.trim()}
+                className="p-2.5 bg-foreground text-background rounded-[14px] hover:bg-foreground/90 transition-colors flex-shrink-0 shadow-sm flex items-center justify-center mb-0.5 mr-0.5 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <span className="material-symbols-outlined text-[20px] md:text-[22px]">arrow_upward</span>
+              </button>
+            )}
           </div>
           <p className="text-center font-label-sm text-[10px] md:text-[11px] text-on-surface-variant mt-1.5 md:mt-2 opacity-70">
-            Atlas uses Groq Llama 3. Verify important information independently.
+            Atlas uses {activeModelLabel} via {activeModelProvider}. Verify important information independently.
           </p>
         </div>
       </main>
@@ -998,6 +1371,102 @@ export default function ChatPage() {
               <p className="text-[10px] text-on-surface-variant/40 text-center leading-relaxed">
                 Generates at 10 energy per image on the Free plan. Results are saved permanently to your gallery.
               </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========== PERSONA MODAL ========== */}
+      {showPersonaModal && (
+        <div
+          className="fixed inset-0 z-[80] flex items-end md:items-center justify-center"
+          onClick={() => !savingPersona && setShowPersonaModal(false)}
+        >
+          <div className="absolute inset-0 bg-black/50 backdrop-blur-sm" />
+          <div
+            className="relative w-full md:max-w-lg max-h-[85vh] overflow-y-auto bg-card rounded-t-[28px] md:rounded-[28px] md:shadow-2xl p-6 md:p-8"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-5">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-full bg-foreground flex items-center justify-center">
+                  <span className="material-symbols-outlined text-background text-[22px]">tune</span>
+                </div>
+                <div>
+                  <h2 className="font-headline-sm text-lg md:text-xl text-foreground font-bold">Assistant Persona</h2>
+                  <p className="text-[10px] text-on-surface-variant uppercase tracking-widest font-black opacity-40">Per-chat instructions</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPersonaModal(false)}
+                disabled={savingPersona}
+                className="p-2.5 md:p-2 text-on-surface-variant hover:text-foreground transition-colors disabled:opacity-30"
+              >
+                <span className="material-symbols-outlined text-[22px]">close</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
+              {personas.map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setPersonaPick(p.id)}
+                  className={`flex items-start gap-3 rounded-2xl border p-3 text-left transition-all ${
+                    personaPick === p.id
+                      ? "border-foreground bg-foreground/5 shadow-sm"
+                      : "border-border bg-surface-container-low/40 hover:bg-surface-container-high/40"
+                  }`}
+                >
+                  <span className={`material-symbols-outlined text-[20px] mt-0.5 ${personaPick === p.id ? "text-foreground" : "text-on-surface-variant"}`}>{p.icon}</span>
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-semibold text-foreground">{p.name}</span>
+                      {personaPick === p.id && (
+                        <span className="material-symbols-outlined text-[16px] text-foreground" style={{ fontVariationSettings: "'FILL' 1" }}>check_circle</span>
+                      )}
+                    </span>
+                    <span className="block text-[11px] text-on-surface-variant/70 leading-snug mt-0.5">{p.description}</span>
+                  </span>
+                </button>
+              ))}
+            </div>
+
+            {personaPick === "custom" && (
+              <div className="mb-4 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label className="text-[11px] font-black text-foreground uppercase tracking-[0.1em] opacity-40 ml-1">Custom Instructions</label>
+                  <span className="text-[10px] text-on-surface-variant/50">{personaDraft.length}/2000</span>
+                </div>
+                <textarea
+                  value={personaDraft}
+                  onChange={(e) => setPersonaDraft(e.target.value)}
+                  maxLength={2000}
+                  rows={4}
+                  placeholder="e.g. You are a concise product strategist. Always answer with bullet points and a clear recommendation."
+                  className="w-full bg-surface-container-low border border-outline-variant/40 rounded-[20px] px-5 py-4 text-sm outline-none focus:ring-4 focus:ring-foreground/10 focus:border-foreground/30 transition-all resize-none"
+                />
+              </div>
+            )}
+
+            <div className="flex gap-3 pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPersonaModal(false)}
+                disabled={savingPersona}
+                className="flex-1 py-3.5 border border-outline-variant/40 rounded-[16px] text-[12px] font-bold text-on-surface-variant hover:bg-background transition-all disabled:opacity-30"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleSavePersona}
+                disabled={savingPersona || (personaPick === "custom" && !personaDraft.trim())}
+                className="flex-1 py-3.5 bg-foreground text-background rounded-[16px] text-[12px] font-bold hover:bg-foreground/90 transition-all shadow-md active:scale-[0.98] disabled:opacity-40 flex items-center justify-center gap-2"
+              >
+                {savingPersona ? "Saving..." : "Save Persona"}
+              </button>
             </div>
           </div>
         </div>

@@ -1,11 +1,137 @@
 import { Request, Response } from 'express';
-import Groq from 'groq-sdk';
 import Chat from '../models/Chat';
 import User from '../models/User';
 import logger from '../utils/logger';
 import { getCache, setCache, delCache, clearPattern } from '../config/redis';
+import {
+  AIModelInfo,
+  ChatTurn,
+  DEFAULT_MODEL_ID,
+  DEFAULT_PERSONA_ID,
+  MAX_SYSTEM_PROMPT_LENGTH,
+  buildChatContext,
+  completeChat,
+  getAvailableModels,
+  getModelInfo,
+  getPersona,
+  getPublicPersonas,
+  isModelAvailable,
+  resolveSystemPrompt,
+  streamChat,
+  summarizeConversation,
+} from '../services/ai';
 
-const groq = new Groq({ apiKey: process.env.GROQ_API_KEY });
+interface ChatSettingsSource {
+  modelId?: string | null;
+  persona?: string | null;
+  systemPrompt?: string | null;
+}
+
+interface ResolvedChatSettings {
+  model: AIModelInfo;
+  persona: string;
+  systemPrompt: string;
+}
+
+const resolveChatSettings = (
+  body: Record<string, any>,
+  existing: ChatSettingsSource = {}
+): { settings?: ResolvedChatSettings; error?: string } => {
+  let model: AIModelInfo;
+
+  if (body.model !== undefined) {
+    if (typeof body.model !== 'string') {
+      return { error: 'Invalid model selection.' };
+    }
+    const requested = getModelInfo(body.model);
+    if (!requested || !isModelAvailable(requested.id)) {
+      return { error: `Model "${body.model}" is not available.` };
+    }
+    model = requested;
+  } else {
+    const existingModel = getModelInfo(existing.modelId);
+    if (existingModel && isModelAvailable(existingModel.id)) {
+      model = existingModel;
+    } else {
+      model = getModelInfo(DEFAULT_MODEL_ID)!;
+    }
+  }
+
+  let persona: string;
+  if (body.persona !== undefined) {
+    if (typeof body.persona !== 'string' || !getPersona(body.persona)) {
+      return { error: 'Invalid persona selection.' };
+    }
+    persona = body.persona;
+  } else if (existing.persona && getPersona(existing.persona)) {
+    persona = existing.persona;
+  } else {
+    persona = DEFAULT_PERSONA_ID;
+  }
+
+  let systemPrompt: string;
+  if (body.systemPrompt !== undefined) {
+    if (typeof body.systemPrompt !== 'string') {
+      return { error: 'Invalid custom instructions.' };
+    }
+    systemPrompt = body.systemPrompt.trim();
+    if (systemPrompt.length > MAX_SYSTEM_PROMPT_LENGTH) {
+      return {
+        error: `Custom instructions cannot exceed ${MAX_SYSTEM_PROMPT_LENGTH} characters.`,
+      };
+    }
+  } else {
+    systemPrompt = (existing.systemPrompt || '').trim();
+  }
+
+  if (persona === 'custom' && !systemPrompt) {
+    return { error: 'Custom persona requires instructions.' };
+  }
+
+  return { settings: { model, persona, systemPrompt } };
+};
+
+/**
+ * Builds the LLM context for a chat, folding older turns into a rolling summary
+ * whenever the conversation exceeds the token budget.
+ */
+const buildModelContext = async (
+  chat: any,
+  persona: string
+): Promise<ChatTurn[]> => {
+  const systemPrompt = resolveSystemPrompt(persona, chat.systemPrompt);
+  let summary: string = chat.contextSummary || '';
+  let summarizedCount: number = chat.summarizedCount || 0;
+
+  let context = buildChatContext({
+    messages: chat.messages,
+    systemPrompt,
+    summary,
+    summarizedCount,
+  });
+
+  if (context.overflow.length > 0) {
+    try {
+      const updatedSummary = await summarizeConversation(context.overflow, summary);
+      if (updatedSummary) {
+        summary = updatedSummary;
+        summarizedCount = context.overflowEndIndex;
+        chat.contextSummary = summary;
+        chat.summarizedCount = summarizedCount;
+        context = buildChatContext({
+          messages: chat.messages,
+          systemPrompt,
+          summary,
+          summarizedCount,
+        });
+      }
+    } catch (error: any) {
+      logger.warn(`Context summarization failed: ${error.message}`);
+    }
+  }
+
+  return context.messages;
+};
 
 export const sendMessage = async (req: Request, res: Response) => {
   try {
@@ -26,8 +152,31 @@ export const sendMessage = async (req: Request, res: Response) => {
       if (!chat || chat.user.toString() !== user.id) {
         return res.status(404).json({ success: false, message: 'Chat session not found.' });
       }
+    }
+
+    const resolved = resolveChatSettings(
+      req.body,
+      chat
+        ? { modelId: chat.modelId, persona: chat.persona, systemPrompt: chat.systemPrompt }
+        : {}
+    );
+    if (resolved.error) {
+      return res.status(400).json({ success: false, message: resolved.error });
+    }
+    const { model, persona, systemPrompt } = resolved.settings!;
+
+    if (!chat) {
+      chat = await Chat.create({
+        user: user._id,
+        messages: [],
+        modelId: model.id,
+        persona,
+        systemPrompt,
+      });
     } else {
-      chat = await Chat.create({ user: user._id, messages: [] });
+      chat.modelId = model.id;
+      chat.persona = persona;
+      chat.systemPrompt = systemPrompt;
     }
 
     chat.messages.push({ role: 'user', content: message });
@@ -36,15 +185,10 @@ export const sendMessage = async (req: Request, res: Response) => {
       chat.title = message.length > 60 ? message.slice(0, 57) + '...' : message;
     }
 
-    const completion = await groq.chat.completions.create({
-      messages: chat.messages
-        .filter((m: any) => m.type !== 'image')
-        .map((m: any) => ({ role: m.role, content: m.content })),
-      model: 'llama-3.3-70b-versatile',
-    });
+    const contextMessages = await buildModelContext(chat, persona);
+    const aiMessage = await completeChat({ modelId: model.id, messages: contextMessages });
 
-    const aiMessage = completion.choices[0]?.message?.content || '';
-    chat.messages.push({ role: 'assistant', content: aiMessage });
+    chat.messages.push({ role: 'assistant', content: aiMessage, modelId: model.id });
     chat.lastActive = new Date();
     await chat.save();
 
@@ -77,9 +221,13 @@ export const streamMessage = async (req: Request, res: Response) => {
 
   let clientAborted = false;
   const onClose = () => {
-    clientAborted = true;
+    if (!res.writableEnded) {
+      clientAborted = true;
+    }
   };
-  req.on('close', onClose);
+  // Listen on the response (not the request): req 'close' fires once the
+  // request body has been consumed, while res 'close' fires on disconnect.
+  res.on?.('close', onClose);
 
   try {
     const { message, chatId } = req.body;
@@ -99,8 +247,31 @@ export const streamMessage = async (req: Request, res: Response) => {
       if (!chat || chat.user.toString() !== user.id) {
         return res.status(404).json({ success: false, message: 'Chat session not found.' });
       }
+    }
+
+    const resolved = resolveChatSettings(
+      req.body,
+      chat
+        ? { modelId: chat.modelId, persona: chat.persona, systemPrompt: chat.systemPrompt }
+        : {}
+    );
+    if (resolved.error) {
+      return res.status(400).json({ success: false, message: resolved.error });
+    }
+    const { model, persona, systemPrompt } = resolved.settings!;
+
+    if (!chat) {
+      chat = await Chat.create({
+        user: user._id,
+        messages: [],
+        modelId: model.id,
+        persona,
+        systemPrompt,
+      });
     } else {
-      chat = await Chat.create({ user: user._id, messages: [] });
+      chat.modelId = model.id;
+      chat.persona = persona;
+      chat.systemPrompt = systemPrompt;
     }
 
     chat.messages.push({ role: 'user', content: message });
@@ -108,28 +279,21 @@ export const streamMessage = async (req: Request, res: Response) => {
       chat.title = message.length > 60 ? message.slice(0, 57) + '...' : message;
     }
 
+    const contextMessages = await buildModelContext(chat, persona);
+
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    sendEvent({ type: 'meta', chatId: chat._id });
-
-    const stream = await groq.chat.completions.create({
-      messages: chat.messages
-        .filter((m: any) => m.type !== 'image')
-        .map((m: any) => ({ role: m.role, content: m.content })),
-      model: 'llama-3.3-70b-versatile',
-      stream: true,
-    });
+    sendEvent({ type: 'meta', chatId: chat._id, model: model.id, persona });
 
     let fullContent = '';
-    for await (const chunk of stream) {
+    for await (const delta of streamChat({ modelId: model.id, messages: contextMessages })) {
       if (clientAborted) {
         break;
       }
-      const delta = chunk.choices?.[0]?.delta?.content || '';
       if (delta) {
         fullContent += delta;
         sendEvent({ type: 'delta', content: delta });
@@ -137,7 +301,7 @@ export const streamMessage = async (req: Request, res: Response) => {
     }
 
     if (fullContent) {
-      chat.messages.push({ role: 'assistant', content: fullContent });
+      chat.messages.push({ role: 'assistant', content: fullContent, modelId: model.id });
     }
     chat.lastActive = new Date();
     await chat.save();
@@ -172,7 +336,55 @@ export const streamMessage = async (req: Request, res: Response) => {
       }
     }
   } finally {
-    req.off('close', onClose);
+    res.off?.('close', onClose);
+  }
+};
+
+export const getChatOptions = async (_req: Request, res: Response) => {
+  try {
+    res.status(200).json({
+      success: true,
+      data: {
+        models: getAvailableModels(),
+        personas: getPublicPersonas(),
+        defaultModel: DEFAULT_MODEL_ID,
+        defaultPersona: DEFAULT_PERSONA_ID,
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const updateChatSettings = async (req: Request, res: Response) => {
+  try {
+    const chat = await Chat.findById(req.params.id);
+    if (!chat || chat.user.toString() !== req.user!.id) {
+      return res.status(404).json({ success: false, message: 'Chat not found or access denied.' });
+    }
+
+    const resolved = resolveChatSettings(req.body, {
+      modelId: chat.modelId,
+      persona: chat.persona,
+      systemPrompt: chat.systemPrompt,
+    });
+    if (resolved.error) {
+      return res.status(400).json({ success: false, message: resolved.error });
+    }
+
+    const { model, persona, systemPrompt } = resolved.settings!;
+    chat.modelId = model.id;
+    chat.persona = persona;
+    chat.systemPrompt = systemPrompt;
+    await chat.save();
+
+    await clearPattern(`chats:${req.user!.id}:*`);
+    await delCache(`chat:${req.user!.id}:${chat._id}`);
+
+    res.status(200).json({ success: true, data: chat });
+  } catch (error: any) {
+    logger.error(`updateChatSettings error: ${error.message}`);
+    res.status(500).json({ success: false, message: error.message });
   }
 };
 

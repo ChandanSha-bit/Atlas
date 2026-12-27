@@ -2,6 +2,10 @@
 
 > **Tracking Rule:** Whenever a task is completed, update its checkbox from `- [ ]` to `- [x]` and record the date/commit or brief note if helpful.
 
+## Focus Pillars
+1. **AI Capabilities:** Multi-model routing, RAG/document chat, tool calling/agents, streaming token UX.
+2. **Architecture & Reliability:** Redis caching/queues, automated tests, Docker, observability, stronger auth/security.
+
 ---
 
 ## Phase 1: Security, Reliability & Test Foundation
@@ -20,16 +24,16 @@ Fix existing correctness/security gaps and establish automated tests before addi
 ## Phase 2: Real-Time Streaming & AI Core Upgrade
 Transform the chat experience from blocking single-model responses into a fast, multi-model AI engine.
 
-- [ ] **Implement SSE token streaming** for `sendMessage` (`backend/controllers/chatController.ts` + `frontend/src/app/chat/page.tsx`)
+- [x] **Implement SSE token streaming** for `sendMessage` (`backend/controllers/chatController.ts` + `frontend/src/app/chat/page.tsx`) *(2026-12-27)*
   - [x] Backend: added `POST /api/chat/stream` (`streamMessage` in `backend/controllers/chatController.ts` + route + test). *(2026-12-26)*
-  - [ ] Frontend: connect `frontend/src/app/chat/page.tsx` to `POST /api/chat/stream` and render tokens live.
-- [ ] **Add multi-model & provider routing**
-  - Abstract LLM provider calls behind a unified service (`backend/services/ai/`), supporting model selection (e.g., fast vs. reasoning vs. coding models).
-  - Expose model selection in the frontend chat UI and persist model choice per chat or message.
-- [ ] **Add context window management**
-  - Implement token-budget trimming / rolling conversation summarization so long chats stay within model limits.
-- [ ] **Add system prompts / custom personas**
-  - Allow users to pick or customize assistant personas/instructions per chat.
+  - [x] Frontend: `frontend/src/app/chat/page.tsx` streams from `POST /api/chat/stream`, renders tokens live, and supports stopping generation.
+- [x] **Add multi-model & provider routing** *(2026-12-27)*
+  - [x] Abstract LLM provider calls behind a unified service (`backend/services/ai/`), supporting model selection (e.g., fast vs. reasoning vs. coding models).
+  - [x] Expose model selection in the frontend chat UI and persist model choice per chat or message.
+- [x] **Add context window management** *(2026-12-27)*
+  - [x] Implement token-budget trimming / rolling conversation summarization so long chats stay within model limits (`buildChatContext`, `summarizeConversation`, persisted `contextSummary`/`summarizedCount` on `Chat`).
+- [x] **Add system prompts / custom personas** *(2026-12-27)*
+  - [x] Allow users to pick or customize assistant personas/instructions per chat (`backend/services/ai/personas.ts`, persona picker modal, `PATCH /api/chat/:id/settings`).
 
 ---
 
@@ -45,7 +49,10 @@ Move Atlas beyond plain chat into an intelligent workspace.
 
 ---
 
-## Phase 4: Production Polish & DevOps
+## Phase 4: Architecture, Reliability & DevOps
+- [ ] **Redis caching & background queues** (e.g., BullMQ for async image generation, document ingestion/chunking, and email jobs).
+- [ ] **Observability** (structured logging with request IDs, latency/error metrics, health & readiness endpoints `/health`).
+- [ ] **Stronger auth & security** (refresh tokens/rotation, handle deleted users in `authMiddleware.ts`, stricter rate limits, input sanitization).
 - [ ] **Docker & local orchestration** (`docker-compose.yml` for backend, frontend, MongoDB, Redis).
 - [ ] **CI pipeline** (GitHub Actions for lint, typecheck, and tests on PRs).
 - [ ] **UI/UX polish**: Chat search, export (Markdown/JSON), keyboard shortcuts, and regenerate/edit-message flows.
