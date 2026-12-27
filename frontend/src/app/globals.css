@@ -266,6 +266,165 @@
   }
 }
 
+/* Assistant chat markdown output */
+.chat-markdown {
+  color: var(--foreground);
+  font-size: 15px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.chat-markdown > :first-child {
+  margin-top: 0;
+}
+.chat-markdown > :last-child {
+  margin-bottom: 0;
+}
+.chat-markdown p {
+  margin: 0.7em 0;
+}
+.chat-markdown h1,
+.chat-markdown h2,
+.chat-markdown h3,
+.chat-markdown h4,
+.chat-markdown h5,
+.chat-markdown h6 {
+  color: var(--foreground);
+  font-weight: 650;
+  line-height: 1.35;
+  letter-spacing: -0.01em;
+  margin: 1.35em 0 0.5em;
+}
+.chat-markdown h1 {
+  font-size: 1.35em;
+  padding-bottom: 0.35em;
+  border-bottom: 1px solid var(--border);
+}
+.chat-markdown h2 {
+  font-size: 1.2em;
+  padding-bottom: 0.3em;
+  border-bottom: 1px solid var(--border);
+}
+.chat-markdown h3 {
+  font-size: 1.07em;
+}
+.chat-markdown h4,
+.chat-markdown h5,
+.chat-markdown h6 {
+  font-size: 1em;
+}
+.chat-markdown strong {
+  font-weight: 650;
+  color: var(--foreground);
+}
+.chat-markdown em {
+  font-style: italic;
+}
+.chat-markdown a {
+  color: var(--foreground);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: color-mix(in srgb, var(--foreground) 35%, transparent);
+}
+.chat-markdown a:hover {
+  text-decoration-color: var(--foreground);
+}
+.chat-markdown ul,
+.chat-markdown ol {
+  margin: 0.7em 0;
+  padding-left: 1.45em;
+}
+.chat-markdown ul {
+  list-style: disc;
+}
+.chat-markdown ol {
+  list-style: decimal;
+}
+.chat-markdown li {
+  margin: 0.32em 0;
+  padding-left: 0.15em;
+}
+.chat-markdown li::marker {
+  color: var(--muted-foreground);
+}
+.chat-markdown li > ul,
+.chat-markdown li > ol {
+  margin: 0.25em 0;
+}
+.chat-markdown li > p {
+  margin: 0.3em 0;
+}
+.chat-markdown li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -1.35em;
+}
+.chat-markdown input[type="checkbox"] {
+  margin-right: 0.45em;
+  vertical-align: middle;
+  accent-color: var(--primary);
+}
+.chat-markdown blockquote {
+  margin: 0.9em 0;
+  padding: 0.15em 0 0.15em 1em;
+  border-left: 3px solid var(--border);
+  color: var(--muted-foreground);
+}
+.chat-markdown blockquote p {
+  margin: 0.35em 0;
+}
+.chat-markdown hr {
+  border: 0;
+  border-top: 1px solid var(--border);
+  margin: 1.4em 0;
+}
+.chat-markdown :not(pre) > code {
+  background: var(--muted);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 0.12em 0.4em;
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86em;
+}
+.chat-markdown pre {
+  font-family: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.chat-markdown pre code {
+  background: transparent;
+  border: 0;
+  padding: 0;
+  font-size: inherit;
+}
+.chat-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.9em;
+  line-height: 1.55;
+}
+.chat-markdown thead {
+  background: var(--muted);
+}
+.chat-markdown th,
+.chat-markdown td {
+  border: 1px solid var(--border);
+  padding: 0.55em 0.75em;
+  text-align: left;
+  vertical-align: top;
+}
+.chat-markdown th {
+  font-weight: 600;
+}
+.chat-markdown img {
+  max-width: 100%;
+  border-radius: 10px;
+  margin: 0.8em 0;
+}
+@media (max-width: 767px) {
+  .chat-markdown {
+    font-size: 14.5px;
+    line-height: 1.65;
+  }
+}
+
 /* Custom utility classes from Atlas design */
 @layer utilities {
   .glass-panel {

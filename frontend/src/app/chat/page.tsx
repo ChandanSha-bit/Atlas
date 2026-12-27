@@ -1738,7 +1738,7 @@ export default function ChatPage() {
               className={`flex ${msg.role === "assistant" ? "flex-col" : "flex-row justify-end"} gap-1`}
             >
               {msg.role === "assistant" && (
-                <div className="flex items-center px-1">
+                <div className="flex items-center px-1 mb-1.5">
                   <span className="text-[11px] text-on-surface-variant/50 font-medium">
                     Atlas
                     {msg.modelId
@@ -1750,7 +1750,7 @@ export default function ChatPage() {
 
               <div className={`flex flex-col ${msg.role === "user" ? "max-w-[90%] md:max-w-[80%] items-end" : "w-full"}`}>
                 <div
-                  className={`font-body-md text-[13px] md:text-[14px] leading-relaxed ${
+                  className={`font-body-md text-[14px] md:text-[15px] leading-relaxed ${
                     msg.role === "user"
                       ? "px-4 py-2.5 rounded-2xl bg-foreground text-background"
                       : "px-1 text-foreground"
@@ -1795,15 +1795,29 @@ export default function ChatPage() {
                       </div>
                     </div>
                   ) : msg.role === "assistant" ? (
-                    <div className="text-[13px] md:text-[14px] leading-relaxed">
+                    <div className="chat-markdown font-body-md">
                       <ReactMarkdown
                         remarkPlugins={[remarkGfm]}
                         components={{
+                          a({ children, ...props }) {
+                            return (
+                              <a {...props} target="_blank" rel="noopener noreferrer">
+                                {children}
+                              </a>
+                            );
+                          },
+                          table({ children }) {
+                            return (
+                              <div className="overflow-x-auto my-4">
+                                <table>{children}</table>
+                              </div>
+                            );
+                          },
                           code({ className, children, ...props }) {
                             const match = /language-(\w+)/.exec(className || '');
                             if (!match) {
                               return (
-                                <code className="bg-foreground/5 text-foreground rounded px-1.5 py-0.5 text-[85%] font-mono" {...props}>
+                                <code className={className} {...props}>
                                   {children}
                                 </code>
                               );
@@ -1811,9 +1825,9 @@ export default function ChatPage() {
                             const lang = match[1];
                             const codeText = String(children).replace(/\n$/, '');
                             return (
-                              <div className="relative group/code my-3">
-                                <div className="flex items-center justify-between px-4 py-1.5 bg-muted rounded-t-xl border-b border-border">
-                                  <span className="text-[11px] text-muted-foreground/70 font-mono uppercase tracking-wider">{lang}</span>
+                              <div className="relative group/code my-4 rounded-xl border border-border overflow-hidden bg-muted">
+                                <div className="flex items-center justify-between px-4 py-2 border-b border-border">
+                                  <span className="text-[11px] text-muted-foreground font-mono uppercase tracking-wider">{lang}</span>
                                   <button
                                     type="button"
                                     aria-label="Copy code"
@@ -1822,13 +1836,13 @@ export default function ChatPage() {
                                       navigator.clipboard.writeText(codeText);
                                       toast.success("Code copied");
                                     }}
-                                    className="md:opacity-0 md:group-hover/code:opacity-100 md:focus-visible:opacity-100 opacity-100 transition-opacity text-[11px] text-muted-foreground/60 hover:text-muted-foreground flex items-center gap-1"
+                                    className="md:opacity-0 md:group-hover/code:opacity-100 md:focus-visible:opacity-100 opacity-100 transition-opacity text-[11px] text-muted-foreground hover:text-foreground flex items-center gap-1"
                                   >
                                     <span className="material-symbols-outlined text-[14px]">content_copy</span>
-                                    Copy code
+                                    Copy
                                   </button>
                                 </div>
-                                <pre className="rounded-t-none rounded-b-xl bg-muted text-foreground p-4 overflow-x-auto text-[13px] leading-relaxed">
+                                <pre className="bg-muted text-foreground p-4 overflow-x-auto text-[13px] leading-relaxed m-0 rounded-none">
                                   <code className={className} {...props}>{children}</code>
                                 </pre>
                               </div>
