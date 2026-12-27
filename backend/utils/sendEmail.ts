@@ -9,6 +9,9 @@ export interface SendEmailOptions {
 }
 
 export const sendEmailDirect = async (options: SendEmailOptions) => {
+  if (!process.env.EMAIL_USER || !process.env.EMAIL_PASS) {
+    throw new Error('Email credentials are not configured (EMAIL_USER/EMAIL_PASS).');
+  }
   const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {

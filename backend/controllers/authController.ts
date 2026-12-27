@@ -109,7 +109,18 @@ export const getMe = async (req: Request, res: Response) => {
     if (cached) {
       return res.status(200).json(JSON.parse(cached));
     }
-    const result = { success: true, data: req.user };
+    const rawUser = req.user as any;
+    const profile =
+      typeof rawUser?.toObject === 'function' ? rawUser.toObject() : { ...rawUser };
+    delete profile.password;
+    delete profile.verificationToken;
+    delete profile.verificationExpire;
+    delete profile.resetPasswordToken;
+    delete profile.resetPasswordExpire;
+    delete profile.refreshTokenHash;
+    delete profile.refreshTokenExpire;
+    delete profile.__v;
+    const result = { success: true, data: profile };
     await setCache(cacheKey, JSON.stringify(result), 300);
     res.status(200).json(result);
   } catch (error: any) {

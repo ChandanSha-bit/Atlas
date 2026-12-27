@@ -246,7 +246,7 @@ const options: swaggerJsdoc.Options = {
                   properties: {
                     message: { type: 'string' },
                     chatId: { type: 'string' },
-                    model: { type: 'string', description: 'Model ID from /api/chat/options (defaults to llama-3.3-70b-versatile)' },
+                    model: { type: 'string', description: 'Model ID from /api/chat/options (defaults to openai/gpt-oss-120b)' },
                     persona: { type: 'string', description: 'Persona ID from /api/chat/options (defaults to default)' },
                     systemPrompt: { type: 'string', description: 'Custom instructions (required with persona=custom, max 2000 chars)' },
                   },

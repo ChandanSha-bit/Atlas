@@ -174,7 +174,7 @@ describe('chatController', () => {
       mockChatCreate.mockResolvedValueOnce(savedChat);
 
       const req: any = {
-        body: { message: 'Write a function', model: 'qwen-2.5-coder-32b', persona: 'coder' },
+        body: { message: 'Write a function', model: 'qwen/qwen3.8-27b', persona: 'coder' },
         user: { _id: 'user-1', id: 'user-1', subscriptionTier: 'free', energy: 100 },
       };
       const res = createMockRes();
@@ -183,12 +183,12 @@ describe('chatController', () => {
 
       expect(res.statusCode).toBe(200);
       expect(mockChatCreate).toHaveBeenCalledWith(
-        expect.objectContaining({ modelId: 'qwen-2.5-coder-32b', persona: 'coder' })
+        expect.objectContaining({ modelId: 'qwen/qwen3.8-27b', persona: 'coder' })
       );
-      expect(savedChat.messages[1].modelId).toBe('qwen-2.5-coder-32b');
+      expect(savedChat.messages[1].modelId).toBe('qwen/qwen3.8-27b');
 
       const callArg = (mockGroqCreate.mock.calls[0] as any)[0];
-      expect(callArg.model).toBe('qwen-2.5-coder-32b');
+      expect(callArg.model).toBe('qwen/qwen3.8-27b');
       expect(callArg.messages[0].role).toBe('system');
       expect(callArg.messages[0].content).toContain('software engineer');
     });
@@ -273,7 +273,7 @@ describe('chatController', () => {
         user: { toString: () => 'user-1' },
         title: '',
         messages: [] as any[],
-        modelId: 'llama-3.1-8b-instant',
+        modelId: 'openai/gpt-oss-20b',
         persona: 'custom',
         systemPrompt: 'Always answer like a pirate.',
         contextSummary: '',
@@ -290,7 +290,7 @@ describe('chatController', () => {
       const req: any = {
         body: {
           message: 'Ahoy',
-          model: 'llama-3.1-8b-instant',
+          model: 'openai/gpt-oss-20b',
           persona: 'custom',
           systemPrompt: 'Always answer like a pirate.',
         },
@@ -313,11 +313,11 @@ describe('chatController', () => {
       await streamMessage(req, res);
 
       const callArg = (mockGroqCreate.mock.calls[0] as any)[0];
-      expect(callArg.model).toBe('llama-3.1-8b-instant');
+      expect(callArg.model).toBe('openai/gpt-oss-20b');
       expect(callArg.messages[0]).toEqual({ role: 'system', content: 'Always answer like a pirate.' });
-      expect(chunks.some((c) => c.includes('"type":"meta"') && c.includes('"model":"llama-3.1-8b-instant"'))).toBe(true);
+      expect(chunks.some((c) => c.includes('"type":"meta"') && c.includes('"model":"openai/gpt-oss-20b"'))).toBe(true);
       expect(chunks.some((c) => c.includes('"type":"meta"') && c.includes('"persona":"custom"'))).toBe(true);
-      expect(savedChat.messages[1].modelId).toBe('llama-3.1-8b-instant');
+      expect(savedChat.messages[1].modelId).toBe('openai/gpt-oss-20b');
     });
 
     it('injects retrieved document context and streams source references', async () => {
@@ -463,7 +463,7 @@ describe('chatController', () => {
           user: { toString: () => 'user-1' },
           title: 'Long chat',
           messages: [...history],
-          modelId: 'llama-3.3-70b-versatile',
+          modelId: 'openai/gpt-oss-120b',
           persona: 'default',
           systemPrompt: '',
           contextSummary: '',
@@ -505,7 +505,7 @@ describe('chatController', () => {
         expect(mockGroqCreate.mock.calls.length).toBe(2);
         const summaryCall = (mockGroqCreate.mock.calls[0] as any)[0];
         const streamCall = (mockGroqCreate.mock.calls[1] as any)[0];
-        expect(summaryCall.model).toBe('llama-3.1-8b-instant');
+        expect(summaryCall.model).toBe('openai/gpt-oss-20b');
         expect(summaryCall.stream).toBeUndefined();
         expect(streamCall.stream).toBe(true);
         expect(streamCall.messages[0].role).toBe('system');
@@ -554,7 +554,7 @@ describe('chatController', () => {
       expect(res.body.success).toBe(true);
       expect(res.body.data.models.length).toBeGreaterThan(0);
       expect(res.body.data.personas.some((p: any) => p.id === 'custom')).toBe(true);
-      expect(res.body.data.defaultModel).toBe('llama-3.3-70b-versatile');
+      expect(res.body.data.defaultModel).toBe('openai/gpt-oss-120b');
     });
   });
 
@@ -563,7 +563,7 @@ describe('chatController', () => {
       const chat: any = {
         _id: 'chat-7',
         user: { toString: () => 'user-1' },
-        modelId: 'llama-3.3-70b-versatile',
+        modelId: 'openai/gpt-oss-120b',
         persona: 'default',
         systemPrompt: '',
         save: mock(async () => {}),
@@ -572,7 +572,7 @@ describe('chatController', () => {
 
       const req: any = {
         params: { id: 'chat-7' },
-        body: { model: 'llama-3.1-8b-instant', persona: 'custom', systemPrompt: 'Answer with haikus.' },
+        body: { model: 'openai/gpt-oss-20b', persona: 'custom', systemPrompt: 'Answer with haikus.' },
         user: { _id: 'user-1', id: 'user-1' },
       };
       const res = createMockRes();
@@ -580,7 +580,7 @@ describe('chatController', () => {
       await updateChatSettings(req, res);
 
       expect(res.statusCode).toBe(200);
-      expect(chat.modelId).toBe('llama-3.1-8b-instant');
+      expect(chat.modelId).toBe('openai/gpt-oss-20b');
       expect(chat.persona).toBe('custom');
       expect(chat.systemPrompt).toBe('Answer with haikus.');
       expect(chat.save).toHaveBeenCalled();

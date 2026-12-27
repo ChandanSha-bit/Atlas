@@ -82,14 +82,13 @@ interface StreamEvent {
 }
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
-const DEFAULT_MODEL_ID = "llama-3.3-70b-versatile";
+const DEFAULT_MODEL_ID = "openai/gpt-oss-120b";
 const DEFAULT_PERSONA_ID = "default";
 
 const FALLBACK_MODELS: ModelOption[] = [
-  { id: "llama-3.3-70b-versatile", label: "Llama 3.3 70B", description: "Balanced flagship model.", provider: "groq", capability: "balanced" },
-  { id: "llama-3.1-8b-instant", label: "Llama 3.1 8B Instant", description: "Fastest responses.", provider: "groq", capability: "fast" },
-  { id: "deepseek-r1-distill-llama-70b", label: "DeepSeek R1 Distill 70B", description: "Step-by-step reasoning.", provider: "groq", capability: "reasoning" },
-  { id: "qwen-2.5-coder-32b", label: "Qwen 2.5 Coder 32B", description: "Code generation and debugging.", provider: "groq", capability: "coding" },
+  { id: "openai/gpt-oss-120b", label: "GPT-OSS 120B", description: "Balanced flagship model.", provider: "groq", capability: "balanced" },
+  { id: "openai/gpt-oss-20b", label: "GPT-OSS 20B", description: "Fastest responses.", provider: "groq", capability: "fast" },
+  { id: "qwen/qwen3.8-27b", label: "Qwen 3.8 27B", description: "Code generation and debugging.", provider: "groq", capability: "coding" },
 ];
 
 const FALLBACK_PERSONAS: PersonaOption[] = [

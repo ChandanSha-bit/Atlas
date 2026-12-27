@@ -1,41 +1,33 @@
 import { AIModelInfo } from './types';
 
-export const DEFAULT_MODEL_ID = 'llama-3.3-70b-versatile';
+export const DEFAULT_MODEL_ID = 'openai/gpt-oss-120b';
+export const SUMMARY_MODEL_ID = 'openai/gpt-oss-20b';
 
 export const AI_MODELS: AIModelInfo[] = [
   {
-    id: 'llama-3.3-70b-versatile',
-    label: 'Llama 3.3 70B',
+    id: 'openai/gpt-oss-120b',
+    label: 'GPT-OSS 120B',
     description: 'Balanced flagship model for reasoning, writing and general tasks.',
     provider: 'groq',
-    upstreamModel: 'llama-3.3-70b-versatile',
+    upstreamModel: 'openai/gpt-oss-120b',
     capability: 'balanced',
     contextWindow: 131072,
   },
   {
-    id: 'llama-3.1-8b-instant',
-    label: 'Llama 3.1 8B Instant',
+    id: 'openai/gpt-oss-20b',
+    label: 'GPT-OSS 20B',
     description: 'Fastest responses for quick everyday questions.',
     provider: 'groq',
-    upstreamModel: 'llama-3.1-8b-instant',
+    upstreamModel: 'openai/gpt-oss-20b',
     capability: 'fast',
     contextWindow: 131072,
   },
   {
-    id: 'deepseek-r1-distill-llama-70b',
-    label: 'DeepSeek R1 Distill 70B',
-    description: 'Step-by-step reasoning for complex analysis and problem solving.',
-    provider: 'groq',
-    upstreamModel: 'deepseek-r1-distill-llama-70b',
-    capability: 'reasoning',
-    contextWindow: 131072,
-  },
-  {
-    id: 'qwen-2.5-coder-32b',
-    label: 'Qwen 2.5 Coder 32B',
+    id: 'qwen/qwen3.8-27b',
+    label: 'Qwen 3.8 27B',
     description: 'Specialised for code generation, debugging and refactoring.',
     provider: 'groq',
-    upstreamModel: 'qwen-2.5-coder-32b',
+    upstreamModel: 'qwen/qwen3.8-27b',
     capability: 'coding',
     contextWindow: 32768,
   },
@@ -54,7 +46,7 @@ export const AI_MODELS: AIModelInfo[] = [
     description: 'OpenAI flagship multimodal model for demanding tasks.',
     provider: 'openai',
     upstreamModel: 'gpt-4o',
-    capability: 'balanced',
+    capability: 'reasoning',
     contextWindow: 128000,
   },
 ];
@@ -86,7 +78,7 @@ export const resolveModelInfo = (id?: string | null): AIModelInfo => {
 
 /** Fast, cheap model used for rolling conversation summarisation. */
 export const getSummaryModel = (): AIModelInfo => {
-  const fastGroq = getModelInfo('llama-3.1-8b-instant');
+  const fastGroq = getModelInfo(SUMMARY_MODEL_ID);
   if (fastGroq) return fastGroq;
   return getAvailableModels()[0] || AI_MODELS[0];
 };
