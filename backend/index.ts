@@ -53,6 +53,7 @@ import chatRoutes from './routes/chatRoutes';
 import userRoutes from './routes/userRoutes';
 import paymentRoutes from './routes/paymentRoutes';
 import imageRoutes from './routes/imageRoutes';
+import documentRoutes from './routes/documentRoutes';
 
 app.use('/api/auth', authRoutes);
 app.use('/api/auth', oauthRoutes);
@@ -60,6 +61,7 @@ app.use('/api/chat', chatRoutes);
 app.use('/api/user', userRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/images', imageRoutes);
+app.use('/api/documents', documentRoutes);
 
 import swaggerUi from 'swagger-ui-express';
 import swaggerSpec from './config/swagger';

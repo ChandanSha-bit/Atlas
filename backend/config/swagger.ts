@@ -65,6 +65,26 @@ const options: swaggerJsdoc.Options = {
             createdAt: { type: 'string', format: 'date-time' },
           },
         },
+        Document: {
+          type: 'object',
+          properties: {
+            _id: { type: 'string' },
+            user: { type: 'string' },
+            chatId: { type: 'string', nullable: true },
+            filename: { type: 'string' },
+            title: { type: 'string' },
+            mimeType: { type: 'string' },
+            kind: { type: 'string', enum: ['pdf', 'markdown', 'text', 'code'] },
+            size: { type: 'integer' },
+            textLength: { type: 'integer' },
+            chunkCount: { type: 'integer' },
+            status: { type: 'string', enum: ['processing', 'ready', 'failed'] },
+            embeddingProvider: { type: 'string', enum: ['openai', 'local'] },
+            embeddingModel: { type: 'string' },
+            createdAt: { type: 'string', format: 'date-time' },
+            updatedAt: { type: 'string', format: 'date-time' },
+          },
+        },
         Error: {
           type: 'object',
           properties: {
@@ -337,6 +357,89 @@ const options: swaggerJsdoc.Options = {
             200: { description: 'Chat settings updated' },
             400: { description: 'Invalid model, persona, or instructions' },
             404: { description: 'Chat not found' },
+          },
+        },
+      },
+      '/api/documents': {
+        get: {
+          tags: ['Documents (RAG)'],
+          summary: 'List indexed documents for the current user',
+          description: 'Returns documents attached to the chat plus user-level library documents. Without chatId only library documents are returned.',
+          security: [{ bearerAuth: [] }],
+          parameters: [
+            { name: 'chatId', in: 'query', required: false, schema: { type: 'string' }, description: 'Chat id to include attached documents for.' },
+          ],
+          responses: {
+            200: {
+              description: 'Documents list',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      success: { type: 'boolean' },
+                      count: { type: 'integer' },
+                      data: { type: 'array', items: { $ref: '#/components/schemas/Document' } },
+                    },
+                  },
+                },
+              },
+            },
+            400: { description: 'Invalid chat id', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+          },
+        },
+        post: {
+          tags: ['Documents (RAG)'],
+          summary: 'Upload and index a document for retrieval-augmented chat',
+          description: 'Accepts PDF, Markdown, plain text/data, and source code files up to 10 MB. Extracts text, splits into overlapping chunks, generates embeddings (OpenAI when configured, otherwise local hashed embeddings), and stores them for vector + lexical retrieval.',
+          security: [{ bearerAuth: [] }],
+          requestBody: {
+            required: true,
+            content: {
+              'multipart/form-data': {
+                schema: {
+                  type: 'object',
+                  required: ['file'],
+                  properties: {
+                    file: { type: 'string', format: 'binary' },
+                    chatId: { type: 'string', description: 'Optional owned chat id to attach the document to.' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            201: {
+              description: 'Document uploaded and indexed',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      success: { type: 'boolean' },
+                      message: { type: 'string' },
+                      data: { $ref: '#/components/schemas/Document' },
+                    },
+                  },
+                },
+              },
+            },
+            400: { description: 'Missing file, unsupported file type, or invalid chat id', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+            404: { description: 'Chat not found or access denied', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+            413: { description: 'File too large', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+            422: { description: 'No extractable text found (e.g. scanned PDF)', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+          },
+        },
+      },
+      '/api/documents/{id}': {
+        delete: {
+          tags: ['Documents (RAG)'],
+          summary: 'Delete a document and its indexed chunks',
+          security: [{ bearerAuth: [] }],
+          parameters: [{ name: 'id', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            200: { description: 'Document deleted' },
+            404: { description: 'Document not found', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
           },
         },
       },

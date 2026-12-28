@@ -20,6 +20,7 @@ import {
   streamChat,
   summarizeConversation,
 } from '../services/ai';
+import { RagSource, retrieveRelevantChunks } from '../services/rag';
 
 interface ChatSettingsSource {
   modelId?: string | null;
@@ -91,14 +92,31 @@ const resolveChatSettings = (
   return { settings: { model, persona, systemPrompt } };
 };
 
+interface ModelContext {
+  messages: ChatTurn[];
+  sources: RagSource[];
+}
+
+const mergeRagPrompt = (messages: ChatTurn[], ragPrompt: string): ChatTurn[] => {
+  if (!ragPrompt) return messages;
+  const next = messages.map((message) => ({ ...message }));
+  if (next.length > 0 && next[0].role === 'system') {
+    next[0] = { role: 'system', content: `${next[0].content}\n\n${ragPrompt}` };
+  } else {
+    next.unshift({ role: 'system', content: ragPrompt });
+  }
+  return next;
+};
+
 /**
  * Builds the LLM context for a chat, folding older turns into a rolling summary
- * whenever the conversation exceeds the token budget.
+ * whenever the conversation exceeds the token budget, and injects retrieved
+ * excerpts from the user's uploaded documents when relevant.
  */
 const buildModelContext = async (
   chat: any,
   persona: string
-): Promise<ChatTurn[]> => {
+): Promise<ModelContext> => {
   const systemPrompt = resolveSystemPrompt(persona, chat.systemPrompt);
   let summary: string = chat.contextSummary || '';
   let summarizedCount: number = chat.summarizedCount || 0;
@@ -130,7 +148,36 @@ const buildModelContext = async (
     }
   }
 
-  return context.messages;
+  let messages = context.messages;
+  let sources: RagSource[] = [];
+
+  const latestUserMessage = [...chat.messages]
+    .reverse()
+    .find(
+      (message: any) =>
+        message.role === 'user' &&
+        message.type !== 'image' &&
+        typeof message.content === 'string' &&
+        message.content.trim()
+    );
+
+  if (latestUserMessage) {
+    try {
+      const rag = await retrieveRelevantChunks({
+        userId: chat.user?.toString?.() || '',
+        chatId: chat._id ? chat._id.toString() : null,
+        query: latestUserMessage.content,
+      });
+      if (rag.prompt) {
+        messages = mergeRagPrompt(messages, rag.prompt);
+        sources = rag.sources;
+      }
+    } catch (error: any) {
+      logger.warn(`Document retrieval failed: ${error.message}`);
+    }
+  }
+
+  return { messages, sources };
 };
 
 export const sendMessage = async (req: Request, res: Response) => {
@@ -185,10 +232,15 @@ export const sendMessage = async (req: Request, res: Response) => {
       chat.title = message.length > 60 ? message.slice(0, 57) + '...' : message;
     }
 
-    const contextMessages = await buildModelContext(chat, persona);
+    const { messages: contextMessages, sources } = await buildModelContext(chat, persona);
     const aiMessage = await completeChat({ modelId: model.id, messages: contextMessages });
 
-    chat.messages.push({ role: 'assistant', content: aiMessage, modelId: model.id });
+    chat.messages.push({
+      role: 'assistant',
+      content: aiMessage,
+      modelId: model.id,
+      ...(sources.length > 0 ? { sources } : {}),
+    });
     chat.lastActive = new Date();
     await chat.save();
 
@@ -205,7 +257,12 @@ export const sendMessage = async (req: Request, res: Response) => {
       newEnergy = updated?.energy ?? currentEnergy - 2;
     }
 
-    res.status(200).json({ success: true, data: chat, energy: newEnergy });
+    res.status(200).json({
+      success: true,
+      data: chat,
+      energy: newEnergy,
+      ...(sources.length > 0 ? { sources } : {}),
+    });
   } catch (error: any) {
     logger.error(`sendMessage error: ${error.message}`);
     res.status(500).json({ success: false, message: error.message });
@@ -279,7 +336,7 @@ export const streamMessage = async (req: Request, res: Response) => {
       chat.title = message.length > 60 ? message.slice(0, 57) + '...' : message;
     }
 
-    const contextMessages = await buildModelContext(chat, persona);
+    const { messages: contextMessages, sources } = await buildModelContext(chat, persona);
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -287,7 +344,13 @@ export const streamMessage = async (req: Request, res: Response) => {
     res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
-    sendEvent({ type: 'meta', chatId: chat._id, model: model.id, persona });
+    sendEvent({
+      type: 'meta',
+      chatId: chat._id,
+      model: model.id,
+      persona,
+      ...(sources.length > 0 ? { sources } : {}),
+    });
 
     let fullContent = '';
     for await (const delta of streamChat({ modelId: model.id, messages: contextMessages })) {
@@ -301,7 +364,12 @@ export const streamMessage = async (req: Request, res: Response) => {
     }
 
     if (fullContent) {
-      chat.messages.push({ role: 'assistant', content: fullContent, modelId: model.id });
+      chat.messages.push({
+        role: 'assistant',
+        content: fullContent,
+        modelId: model.id,
+        ...(sources.length > 0 ? { sources } : {}),
+      });
     }
     chat.lastActive = new Date();
     await chat.save();

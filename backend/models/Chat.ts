@@ -2,6 +2,14 @@ import mongoose, { Schema, Document } from 'mongoose';
 import { DEFAULT_MODEL_ID } from '../services/ai/models';
 import { DEFAULT_PERSONA_ID } from '../services/ai/personas';
 
+export interface IMessageSource {
+  documentId: string;
+  title: string;
+  filename?: string;
+  chunkIndex: number;
+  snippet?: string;
+}
+
 export interface IMessageSubdoc {
   _id?: string;
   role: 'user' | 'assistant' | 'system';
@@ -9,6 +17,7 @@ export interface IMessageSubdoc {
   type?: 'text' | 'image';
   imageUrl?: string;
   modelId?: string;
+  sources?: IMessageSource[];
   timestamp?: Date;
 }
 
@@ -56,6 +65,16 @@ const ChatSchema = new Schema<IChatDocument>({
       modelId: {
         type: String,
       },
+      sources: [
+        {
+          _id: false,
+          documentId: { type: String, required: true },
+          title: { type: String, required: true },
+          filename: { type: String },
+          chunkIndex: { type: Number, default: 0 },
+          snippet: { type: String },
+        },
+      ],
       timestamp: {
         type: Date,
         default: Date.now,

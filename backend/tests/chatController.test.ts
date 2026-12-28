@@ -12,6 +12,15 @@ const mockGetCache = mock(async () => null as string | null);
 const mockSetCache = mock(async () => {});
 const mockDelCache = mock(async () => {});
 const mockClearPattern = mock(async () => {});
+const mockRetrieveRelevantChunks = mock(async (_options: any) => ({
+  chunks: [] as any[],
+  sources: [] as any[],
+  prompt: '',
+}));
+
+mock.module('../services/rag', () => ({
+  retrieveRelevantChunks: mockRetrieveRelevantChunks,
+}));
 
 mock.module('groq-sdk', () => ({
   default: class MockGroq {
@@ -87,6 +96,8 @@ describe('chatController', () => {
     mockSetCache.mockClear();
     mockDelCache.mockClear();
     mockClearPattern.mockClear();
+    mockRetrieveRelevantChunks.mockClear();
+    mockRetrieveRelevantChunks.mockResolvedValue({ chunks: [], sources: [], prompt: '' });
   });
 
   describe('sendMessage', () => {
@@ -307,6 +318,83 @@ describe('chatController', () => {
       expect(chunks.some((c) => c.includes('"type":"meta"') && c.includes('"model":"llama-3.1-8b-instant"'))).toBe(true);
       expect(chunks.some((c) => c.includes('"type":"meta"') && c.includes('"persona":"custom"'))).toBe(true);
       expect(savedChat.messages[1].modelId).toBe('llama-3.1-8b-instant');
+    });
+
+    it('injects retrieved document context and streams source references', async () => {
+      const savedChat = {
+        _id: 'chat-rag-1',
+        user: { toString: () => 'user-1' },
+        title: '',
+        messages: [] as any[],
+        lastActive: new Date(),
+        save: mock(async () => {}),
+      };
+      mockChatCreate.mockResolvedValueOnce(savedChat);
+      mockRetrieveRelevantChunks.mockResolvedValueOnce({
+        chunks: [
+          {
+            documentId: 'doc-1',
+            title: 'handbook.pdf',
+            filename: 'handbook.pdf',
+            chunkIndex: 0,
+            content: 'Refunds are available within 30 days of purchase.',
+            tokens: 10,
+            score: 0.92,
+            similarity: 0.9,
+            lexical: 0.8,
+          },
+        ],
+        sources: [
+          {
+            documentId: 'doc-1',
+            title: 'handbook.pdf',
+            filename: 'handbook.pdf',
+            chunkIndex: 0,
+            snippet: 'Refunds are available within 30 days of purchase.',
+            score: 0.92,
+          },
+        ],
+        prompt: 'RAG SYSTEM PROMPT\n[1] handbook.pdf (chunk 1)\nRefunds are available within 30 days of purchase.',
+      });
+      mockGroqCreate.mockResolvedValueOnce((async function* () {
+        yield { choices: [{ delta: { content: 'Within 30 days [1].' } }] };
+      })() as any);
+
+      const chunks: string[] = [];
+      const req: any = {
+        body: { message: 'What is the refund policy?' },
+        user: { _id: 'user-1', id: 'user-1', subscriptionTier: 'free', energy: 100 },
+        on: () => {},
+        off: () => {},
+      };
+      const res: any = {
+        statusCode: 200,
+        headersSent: false,
+        writableEnded: false,
+        setHeader: () => {},
+        flushHeaders() { this.headersSent = true; },
+        write(data: string) { chunks.push(data); },
+        end() { this.writableEnded = true; },
+        status(code: number) { this.statusCode = code; return this; },
+        json(payload: any) { this.body = payload; return this; },
+      };
+
+      await streamMessage(req, res);
+
+      expect(mockRetrieveRelevantChunks).toHaveBeenCalledWith(
+        expect.objectContaining({
+          userId: 'user-1',
+          chatId: 'chat-rag-1',
+          query: 'What is the refund policy?',
+        })
+      );
+      const callArg = (mockGroqCreate.mock.calls[0] as any)[0];
+      expect(callArg.messages[0].role).toBe('system');
+      expect(callArg.messages[0].content).toContain('RAG SYSTEM PROMPT');
+      expect(savedChat.messages[1].sources).toEqual([
+        expect.objectContaining({ documentId: 'doc-1', title: 'handbook.pdf', chunkIndex: 0 }),
+      ]);
+      expect(chunks.some((c) => c.includes('"type":"meta"') && c.includes('"handbook.pdf"'))).toBe(true);
     });
 
     it('stops when the client disconnects and keeps the partial response', async () => {

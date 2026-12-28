@@ -14,12 +14,32 @@ import { useAuthStore } from "@/store/useAuthStore";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 
+interface DocumentSource {
+  documentId: string;
+  title: string;
+  filename?: string;
+  chunkIndex: number;
+  snippet?: string;
+}
+
+interface UploadedDocument {
+  _id: string;
+  filename: string;
+  title?: string;
+  kind: "pdf" | "markdown" | "text" | "code";
+  size: number;
+  chunkCount: number;
+  status: "processing" | "ready" | "failed";
+  createdAt?: string;
+}
+
 interface Message {
   role: "user" | "assistant";
   content: string;
   type?: "text" | "image";
   imageUrl?: string;
   modelId?: string;
+  sources?: DocumentSource[];
 }
 
 interface Chat {
@@ -54,6 +74,7 @@ interface StreamEvent {
   message?: string;
   model?: string;
   persona?: string;
+  sources?: DocumentSource[];
 }
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
@@ -84,6 +105,24 @@ const DEFAULT_SIDEBAR_WIDTH = 208;
 const MIN_SIDEBAR_WIDTH = 150;
 const MAX_SIDEBAR_WIDTH = 380;
 const SIDEBAR_STORAGE_KEY = "Atlas-chat-sidebar";
+const MAX_DOCUMENT_BYTES = 10 * 1024 * 1024;
+const DOCUMENT_ACCEPT =
+  ".pdf,.md,.markdown,.mdx,.txt,.csv,.tsv,.json,.jsonl,.xml,.yaml,.yml,.log,.ini,.toml,.html,.htm,.js,.jsx,.mjs,.cjs,.ts,.tsx,.py,.java,.c,.h,.cpp,.hpp,.cc,.cs,.go,.rs,.rb,.php,.swift,.kt,.kts,.sql,.sh,.bash,.zsh,.vue,.svelte,.dart,.lua,.r,.scala,.css,.scss,.less,.graphql,.gql";
+
+const getRequestErrorMessage = (error: unknown, fallback: string): string => {
+  const candidate = error as {
+    message?: string;
+    response?: { data?: { message?: string } };
+  };
+  return candidate?.response?.data?.message || candidate?.message || fallback;
+};
+
+const getDocumentIcon = (kind: UploadedDocument["kind"]): string => {
+  if (kind === "pdf") return "picture_as_pdf";
+  if (kind === "code") return "code";
+  if (kind === "markdown") return "article";
+  return "description";
+};
 
 function readSidebarPreferences(): { width: number; collapsed: boolean } {
   if (typeof window === "undefined") {
@@ -173,6 +212,11 @@ export default function ChatPage() {
   // Delete confirmation state
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
+  // RAG document state
+  const [documents, setDocuments] = useState<UploadedDocument[]>([]);
+  const [uploadingDocument, setUploadingDocument] = useState(false);
+  const [deletingDocumentId, setDeletingDocumentId] = useState<string | null>(null);
+
   // Model & persona state
   const [models, setModels] = useState<ModelOption[]>(FALLBACK_MODELS);
   const [personas, setPersonas] = useState<PersonaOption[]>(FALLBACK_PERSONAS);
@@ -258,6 +302,8 @@ export default function ChatPage() {
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const documentInputRef = useRef<HTMLInputElement>(null);
+  const documentsRequestIdRef = useRef(0);
   const isNearBottomRef = useRef(true);
   const prevMessageCountRef = useRef(0);
   const prevChatIdRef = useRef<string | null>(null);
@@ -304,6 +350,27 @@ export default function ChatPage() {
     const timer = window.setTimeout(() => { void fetchHistory(1); }, 0);
     return () => window.clearTimeout(timer);
   }, [user, fetchHistory]);
+
+  // --- LOAD UPLOADED DOCUMENTS (library docs + docs attached to this chat) ---
+  const fetchDocuments = useCallback(async (targetChatId?: string | null) => {
+    const requestId = ++documentsRequestIdRef.current;
+    try {
+      const res = await api.get("/documents", {
+        params: targetChatId ? { chatId: targetChatId } : {},
+      });
+      if (requestId !== documentsRequestIdRef.current) return;
+      const docs = res.data?.data;
+      setDocuments(Array.isArray(docs) ? docs : []);
+    } catch {
+      // Keep the current document list if loading fails
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const timer = window.setTimeout(() => { void fetchDocuments(chatId); }, 0);
+    return () => window.clearTimeout(timer);
+  }, [user, chatId, fetchDocuments]);
 
   // --- LOAD AVAILABLE MODELS & PERSONAS ---
   useEffect(() => {
@@ -428,6 +495,7 @@ export default function ChatPage() {
     let streamErrored = false;
     let streamedContent = "";
     let streamedModelId = selectedModel;
+    let streamedSources: DocumentSource[] = [];
 
     try {
       const token = useAuthStore.getState().token;
@@ -463,6 +531,7 @@ export default function ChatPage() {
           streamedChatId = event.chatId;
           metaReceived = true;
           if (event.model) streamedModelId = event.model;
+          streamedSources = Array.isArray(event.sources) ? event.sources : [];
           const newChatId = event.chatId;
           setChatId(newChatId);
           setChatHistory((prev) => {
@@ -493,9 +562,20 @@ export default function ChatPage() {
             const next = [...prev];
             const last = next[next.length - 1];
             if (last && last.role === "assistant") {
-              next[next.length - 1] = { ...last, content: last.content + delta };
+              next[next.length - 1] = {
+                ...last,
+                content: last.content + delta,
+                ...(last.sources?.length || streamedSources.length === 0
+                  ? {}
+                  : { sources: streamedSources }),
+              };
             } else {
-              next.push({ role: "assistant", content: delta, modelId: streamedModelId });
+              next.push({
+                role: "assistant",
+                content: delta,
+                modelId: streamedModelId,
+                ...(streamedSources.length > 0 ? { sources: streamedSources } : {}),
+              });
             }
             return next;
           });
@@ -531,7 +611,12 @@ export default function ChatPage() {
       }
       if (streamedChatId && metaReceived) {
         const assistantMessage: Message | null = streamedContent
-          ? { role: "assistant", content: streamedContent, modelId: streamedModelId }
+          ? {
+              role: "assistant",
+              content: streamedContent,
+              modelId: streamedModelId,
+              ...(streamedSources.length > 0 ? { sources: streamedSources } : {}),
+            }
           : null;
         setChatHistory((prev) => {
           const existing = prev.find((c) => c._id === streamedChatId);
@@ -685,6 +770,50 @@ export default function ChatPage() {
       toast.error(apiError.response?.data?.message || "Failed to generate image");
     } finally {
       setImageGenerating(false);
+    }
+  };
+
+  // --- DOCUMENT UPLOAD / DELETE HANDLERS (RAG) ---
+  const handleDocumentFileChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file || uploadingDocument) return;
+
+    if (file.size > MAX_DOCUMENT_BYTES) {
+      toast.error("File is too large. Maximum size is 10 MB.");
+      return;
+    }
+
+    setUploadingDocument(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      if (chatId) formData.append("chatId", chatId);
+
+      const res = await api.post("/documents", formData);
+      const uploaded = res.data?.data as UploadedDocument | undefined;
+      if (uploaded) {
+        setDocuments((prev) => [uploaded, ...prev.filter((doc) => doc._id !== uploaded._id)]);
+        toast.success(`"${uploaded.filename}" indexed — ask anything about it.`);
+      }
+    } catch (error: unknown) {
+      toast.error(getRequestErrorMessage(error, "Failed to upload document."));
+    } finally {
+      setUploadingDocument(false);
+    }
+  };
+
+  const handleDeleteDocument = async (documentId: string) => {
+    if (deletingDocumentId) return;
+    setDeletingDocumentId(documentId);
+    try {
+      await api.delete(`/documents/${documentId}`);
+      setDocuments((prev) => prev.filter((doc) => doc._id !== documentId));
+      toast.success("Document removed.");
+    } catch (error: unknown) {
+      toast.error(getRequestErrorMessage(error, "Failed to remove document."));
+    } finally {
+      setDeletingDocumentId(null);
     }
   };
 
@@ -1144,9 +1273,12 @@ export default function ChatPage() {
                 <span className="material-symbols-outlined text-[28px] md:text-[32px] text-foreground" style={{ fontVariationSettings: "'FILL' 1" }}>eco</span>
               </div>
               <h2 className="font-headline-sm text-[22px] md:text-[26px] text-foreground mb-2 leading-tight px-4">How can I assist today?</h2>
-              <p className="font-body-md text-[14px] md:text-[15px] text-on-surface-variant mb-6 md:mb-8 max-w-lg px-4">
+              <p className="font-body-md text-[14px] md:text-[15px] text-on-surface-variant mb-2 max-w-lg px-4">
                 Powered by {activeModelLabel}
-                {activeModel?.description ? ` — ${activeModel.description}` : "."}
+                {activeModel?.description ? ` - ${activeModel.description}` : "."}
+              </p>
+              <p className="text-[11px] md:text-[12px] text-on-surface-variant/60 mb-6 md:mb-8 max-w-md px-4">
+                Attach a PDF, Markdown, TXT or code file below to chat with your own documents.
               </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 md:gap-3 w-full px-2 md:px-0">
                 {[
@@ -1291,6 +1423,26 @@ export default function ChatPage() {
                   )}
                 </div>
 
+                {msg.role === "assistant" && msg.sources && msg.sources.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                    <span className="text-[10px] uppercase tracking-wider text-on-surface-variant/50">
+                      Sources
+                    </span>
+                    {msg.sources.map((source, sourceIndex) => (
+                      <span
+                        key={`${source.documentId}-${source.chunkIndex}-${sourceIndex}`}
+                        title={source.snippet || source.filename || source.title}
+                        className="inline-flex items-center gap-1 max-w-[220px] rounded-full border border-border bg-background/60 px-2 py-0.5 text-[10px] text-on-surface-variant"
+                      >
+                        <span className="material-symbols-outlined text-[12px]">description</span>
+                        <span className="truncate">
+                          [{sourceIndex + 1}] {source.title}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 {msg.type !== "image" && (
                   <button
                     type="button"
@@ -1329,6 +1481,48 @@ export default function ChatPage() {
 
         {/* ========== INPUT AREA ========== */}
         <div className="p-3 md:p-6 pt-0 w-full max-w-2xl mx-auto flex-shrink-0" style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom, 0px))" }}>
+          {(documents.length > 0 || uploadingDocument) && (
+            <div className="flex flex-wrap items-center gap-1.5 mb-2 px-1" aria-label="Uploaded documents">
+              {documents.map((doc) => (
+                <div
+                  key={doc._id}
+                  className="inline-flex items-center gap-1.5 max-w-[230px] rounded-full border border-border bg-background/70 backdrop-blur-sm px-2.5 py-1 text-[11px] text-on-surface-variant"
+                >
+                  <span className="material-symbols-outlined text-[14px] text-foreground/70 flex-shrink-0">
+                    {getDocumentIcon(doc.kind)}
+                  </span>
+                  <span
+                    className="truncate"
+                    title={`${doc.filename} · ${doc.chunkCount} indexed chunk${doc.chunkCount === 1 ? "" : "s"}`}
+                  >
+                    {doc.filename}
+                  </span>
+                  <span className="hidden sm:inline text-[10px] text-on-surface-variant/50 flex-shrink-0">
+                    {doc.chunkCount} chunk{doc.chunkCount === 1 ? "" : "s"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteDocument(doc._id)}
+                    disabled={deletingDocumentId === doc._id}
+                    aria-label={`Remove ${doc.filename}`}
+                    title="Remove document"
+                    className="p-0.5 -mr-0.5 rounded-full hover:bg-foreground/10 hover:text-foreground transition-colors disabled:opacity-40 flex-shrink-0"
+                  >
+                    <span className="material-symbols-outlined text-[14px]">
+                      {deletingDocumentId === doc._id ? "hourglass_top" : "close"}
+                    </span>
+                  </button>
+                </div>
+              ))}
+              {uploadingDocument && (
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-background/70 px-2.5 py-1 text-[11px] text-on-surface-variant">
+                  <span className="w-3 h-3 border-2 border-foreground/25 border-t-foreground rounded-full animate-spin" />
+                  Indexing document...
+                </span>
+              )}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center gap-2 mb-2 px-1">
             <label className="flex items-center gap-1.5 bg-background/60 backdrop-blur-sm border border-border rounded-full pl-2.5 pr-1 py-1.5 text-[11px] font-medium text-on-surface-variant hover:border-foreground/30 transition-colors">
               <span className="material-symbols-outlined text-[15px]">memory</span>
@@ -1366,6 +1560,27 @@ export default function ChatPage() {
 
           <div className="bg-background/50 backdrop-blur-[20px] border border-border shadow-[0_10px_40px_-10px_rgba(27,48,34,0.08)] rounded-[20px] p-1.5 flex items-end gap-1 focus-within:border-foreground/30 focus-within:ring-2 focus-within:ring-foreground/10 transition-all duration-300">
             <div className="flex items-center gap-0.5 mb-0.5 ml-1">
+              <input
+                ref={documentInputRef}
+                type="file"
+                accept={DOCUMENT_ACCEPT}
+                onChange={handleDocumentFileChange}
+                className="hidden"
+                aria-hidden="true"
+                tabIndex={-1}
+              />
+              <button
+                type="button"
+                onClick={() => documentInputRef.current?.click()}
+                disabled={uploadingDocument || loading}
+                aria-label="Upload document"
+                title="Upload document (PDF, Markdown, TXT, code) — max 10 MB"
+                className="p-2.5 md:p-2 text-on-surface-variant hover:text-foreground hover:bg-background/60 transition-all flex-shrink-0 rounded-full disabled:opacity-40"
+              >
+                <span className="material-symbols-outlined text-[20px] md:text-[22px]">
+                  {uploadingDocument ? "hourglass_top" : "attach_file"}
+                </span>
+              </button>
               <button
                 type="button"
                 onClick={() => setShowImageModal(true)}
