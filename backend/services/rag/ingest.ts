@@ -17,7 +17,7 @@ export interface IngestDocumentInput {
   buffer: Buffer;
 }
 
-const cleanFilename = (filename: string): string => {
+export const sanitizeFilename = (filename: string): string => {
   const base = path.basename((filename || 'document').replace(/\\/g, '/'));
   return (base || 'document').slice(0, 255);
 };
@@ -33,7 +33,7 @@ export const ingestDocument = async ({
   mimeType,
   buffer,
 }: IngestDocumentInput): Promise<IDocumentRecord> => {
-  const safeFilename = cleanFilename(filename);
+  const safeFilename = sanitizeFilename(filename);
   const kind = getDocumentKind(safeFilename);
   if (!kind) {
     throw new RagError(

@@ -18,7 +18,8 @@ interface User {
 interface AuthState {
   user: User | null;
   token: string | null;
-  setAuth: (user: User, token: string) => void;
+  refreshToken: string | null;
+  setAuth: (user: User, token: string, refreshToken?: string | null) => void;
   logout: () => void;
   updateEnergy: (newEnergy: number) => void;
 }
@@ -28,14 +29,20 @@ export const useAuthStore = create<AuthState>()(
     (set) => ({
       user: null,
       token: null,
+      refreshToken: null,
 
-      setAuth: (user, token) => set({ user, token }),
-
-      logout: () => set({ user: null, token: null }),
-
-      updateEnergy: (newEnergy) => 
+      setAuth: (user, token, refreshToken) =>
         set((state) => ({
-          user: state.user ? { ...state.user, energy: newEnergy } : null
+          user,
+          token,
+          refreshToken: refreshToken === undefined ? state.refreshToken : refreshToken,
+        })),
+
+      logout: () => set({ user: null, token: null, refreshToken: null }),
+
+      updateEnergy: (newEnergy) =>
+        set((state) => ({
+          user: state.user ? { ...state.user, energy: newEnergy } : null,
         })),
     }),
     {

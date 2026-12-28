@@ -21,7 +21,9 @@ services:
       - key: JWT_SECRET
         sync: false
       - key: JWT_EXPIRE
-        value: 30d
+        value: 15m
+      - key: JWT_REFRESH_EXPIRE_DAYS
+        value: "30"
       - key: GROQ_API_KEY
         sync: false
       - key: OPENAI_API_KEY
@@ -39,6 +41,10 @@ services:
       - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
       - key: REDIS_URL
+        sync: false
+      - key: LOG_FORMAT
+        value: json
+      - key: METRICS_TOKEN
         sync: false
       - key: EMAIL_HOST
         value: smtp.gmail.com

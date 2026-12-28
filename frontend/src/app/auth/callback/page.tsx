@@ -19,6 +19,7 @@ function OAuthCallbackContent() {
 
   useEffect(() => {
     const token = searchParams.get("token");
+    const refreshToken = searchParams.get("refreshToken");
     const userJson = searchParams.get("user");
     const error = searchParams.get("error");
 
@@ -31,10 +32,10 @@ function OAuthCallbackContent() {
     if (token && userJson) {
       try {
         const user = JSON.parse(decodeURIComponent(userJson));
-        setAuth(user, token);
+        setAuth(user, token, refreshToken);
         toast.success(`Welcome, ${user.name}!`);
         router.push("/chat");
-      } catch (err) {
+      } catch {
         toast.error("Failed to process authentication.");
         router.push("/login");
       }

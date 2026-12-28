@@ -28,16 +28,22 @@ Atlas is a full-stack AI workspace. It helps people talk with AI models, create 
   * Stores images on Cloudinary and shows them in the gallery.
 
 * **Accounts and Security**
-  * Email sign-up and login with JWT-based sessions.
+  * Email sign-up and login with short-lived JWT access tokens and rotating refresh tokens.
   * Email verification and password reset.
   * Google and GitHub OAuth login.
-  * Protected API routes with user ownership checks.
-  * Request rate limits, Helmet security headers, and input validation.
+  * Protected API routes with user ownership checks and deleted-user rejection.
+  * Scoped request rate limits, Helmet security headers, input validation, and Mongo operator sanitization.
 
 * **Speed and Reliability**
-  * Optional Redis caching. The app works without Redis.
+  * Optional Redis caching and BullMQ background jobs for email, document indexing, and image generation. The app works without Redis by running jobs inline.
+  * Structured logs with request IDs, latency/error metrics, and `/health`, `/ready`, and `/metrics` endpoints.
   * Fast uploads with in-memory file handling.
   * Clear error messages for bad files, large files, and unsupported formats.
+  * Docker Compose setup for local runs and GitHub Actions CI for lint, typecheck, and tests.
+
+* **Chat Experience**
+  * Conversation search, Markdown/JSON export, and keyboard shortcuts (`Ctrl+K` search, `Ctrl+/` focus input, `Ctrl+Shift+O` new chat).
+  * Edit and resend earlier messages, or regenerate the last reply.
 
 * **Payments**
   * Optional Razorpay integration for paid plans and subscriptions.
@@ -54,8 +60,9 @@ Atlas is a full-stack AI workspace. It helps people talk with AI models, create 
 | **AI Providers** | Groq SDK and OpenAI SDK |
 | **Document Processing** | Multer, unpdf, custom chunking and retrieval service |
 | **File Storage** | Cloudinary |
-| **Cache** | Redis (optional) |
-| **Auth** | JWT, Passport (Google and GitHub OAuth) |
+| **Cache & Queues** | Redis + BullMQ (optional) |
+| **Auth** | JWT access + rotating refresh tokens, Passport (Google and GitHub OAuth) |
+| **DevOps** | Docker Compose, GitHub Actions |
 | **Payments** | Razorpay |
 | **Tests** | Bun test runner |
 | **API Docs** | Swagger UI |
@@ -139,6 +146,16 @@ MONGO_URI=your_mongodb_connection_string
 JWT_SECRET=your_long_random_secret
 GROQ_API_KEY=your_groq_api_key
 ```
+
+Access tokens expire after 15 minutes by default (`JWT_EXPIRE`); refresh tokens rotate automatically and last 30 days (`JWT_REFRESH_EXPIRE_DAYS`). If you set `REDIS_URL`, caching and BullMQ background jobs are enabled.
+
+### Run with Docker (optional)
+
+```bash
+docker compose up --build
+```
+
+This starts MongoDB, Redis, the backend on port 5000, and the frontend on port 3000. Pass any AI or OAuth keys through your shell or a `.env` file next to `docker-compose.yml`.
 
 Create `frontend/.env.local`:
 

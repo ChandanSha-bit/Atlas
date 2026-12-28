@@ -37,7 +37,7 @@ export default function CheckEmail() {
           {/* Content */}
           <h2 className="font-headline-md text-headline-md text-primary mb-4">Check Your Email</h2>
           <p className="font-body-md text-body-md text-on-surface-variant mb-8 px-2">
-            We've sent a password reset link to your email address. Please check your inbox and follow the instructions.
+            We&apos;ve sent a password reset link to your email address. Please check your inbox and follow the instructions.
           </p>
           
           {/* Primary Action */}
@@ -48,7 +48,7 @@ export default function CheckEmail() {
           {/* Secondary Actions */}
           <div className="flex flex-col gap-4 w-full">
             <button className="font-label-sm text-label-sm text-on-surface-variant hover:text-primary transition-colors">
-              Didn't receive the email? <span className="text-primary underline underline-offset-4 decoration-primary/30">Resend</span>
+              Didn&apos;t receive the email? <span className="text-primary underline underline-offset-4 decoration-primary/30">Resend</span>
             </button>
             <div className="h-px w-full bg-outline-variant/30 my-2"></div>
             <Link className="inline-flex items-center justify-center gap-2 font-label-md text-label-md text-on-surface-variant hover:text-primary transition-colors" href="/login">

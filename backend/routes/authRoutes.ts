@@ -1,13 +1,31 @@
 import express from 'express';
-const router = express.Router();
-import { registerUser, loginUser, getMe, verifyEmail, resendVerification, forgotPassword, resetPassword } from '../controllers/authController';
+import {
+  registerUser,
+  loginUser,
+  getMe,
+  verifyEmail,
+  resendVerification,
+  forgotPassword,
+  resetPassword,
+  refreshToken,
+  logoutUser,
+} from '../controllers/authController';
 import { protect } from '../middleware/authMiddleware';
-import authLimiter from '../middleware/authLimiter';
-import { registerValidation, loginValidation, forgotPasswordValidation, resetPasswordValidation } from '../middleware/validators';
+import { authLimiter, refreshLimiter } from '../middleware/rateLimiters';
+import {
+  registerValidation,
+  loginValidation,
+  forgotPasswordValidation,
+  resetPasswordValidation,
+} from '../middleware/validators';
 import validateResult from '../middleware/validateResult';
+
+const router = express.Router();
 
 router.post('/register', authLimiter, registerValidation, validateResult, registerUser);
 router.post('/login', authLimiter, loginValidation, validateResult, loginUser);
+router.post('/refresh', refreshLimiter, refreshToken);
+router.post('/logout', logoutUser);
 router.get('/verify-email/:token', verifyEmail);
 router.post('/resend-verification', authLimiter, forgotPasswordValidation, validateResult, resendVerification);
 router.post('/forgot-password', authLimiter, forgotPasswordValidation, validateResult, forgotPassword);

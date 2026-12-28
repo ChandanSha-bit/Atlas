@@ -8,6 +8,7 @@ import toast, { Toaster } from "react-hot-toast";
 import { FcGoogle } from "react-icons/fc";
 import { FaGithub } from "react-icons/fa";
 import api from "@/lib/axios";
+import { getApiErrorMessage } from "@/lib/errors";
 import { useAuthStore } from "@/store/useAuthStore";
 
 export default function Register() {
@@ -25,13 +26,12 @@ export default function Register() {
 
     try {
       const res = await api.post("/auth/register", { name, email, password });
-      const { user, token } = res.data;
-      setAuth(user, token);
+      const { user, token, refreshToken } = res.data;
+      setAuth(user, token, refreshToken);
       toast.success("Account created! Check your email to verify.", { duration: 6000 });
       router.push("/chat");
-    } catch (error: any) {
-      const message = error.response?.data?.message || "Protocol Initiation Failed.";
-      toast.error(message);
+    } catch (error: unknown) {
+      toast.error(getApiErrorMessage(error, "Protocol Initiation Failed."));
     } finally {
       setLoading(false);
     }

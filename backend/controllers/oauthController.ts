@@ -1,20 +1,16 @@
 import { Request, Response } from 'express';
-import jwt from 'jsonwebtoken';
 import User from '../models/User';
 import { delCache } from '../config/redis';
-
-const generateToken = (id: string) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET!, {
-    expiresIn: process.env.JWT_EXPIRE as any,
-  });
-};
+import { issueTokenPair } from '../services/auth';
 
 const handleCallback = async (req: Request, res: Response) => {
   if (!req.user) {
     return res.redirect(`${process.env.FRONTEND_URL}/login?error=oauth_failed`);
   }
 
-  const token = generateToken(req.user._id.toString());
+  const tokens = await issueTokenPair(req.user);
+  const token = tokens.token;
+  const refreshToken = tokens.refreshToken;
   const userData = JSON.stringify({
     _id: req.user._id,
     name: req.user.name,
@@ -31,10 +27,14 @@ const handleCallback = async (req: Request, res: Response) => {
   const isLink = (req.query.state as string) === 'link';
   if (isLink) {
     await delCache(`user:${req.user._id}`);
-    return res.redirect(`${process.env.FRONTEND_URL}/settings?linked=true&t=${token}`);
+    return res.redirect(
+      `${process.env.FRONTEND_URL}/settings?linked=true&t=${token}&refreshToken=${refreshToken}`
+    );
   }
 
-  res.redirect(`${process.env.FRONTEND_URL}/auth/callback?token=${token}&user=${encodeURIComponent(userData)}`);
+  res.redirect(
+    `${process.env.FRONTEND_URL}/auth/callback?token=${token}&refreshToken=${refreshToken}&user=${encodeURIComponent(userData)}`
+  );
 };
 
 export const googleCallback = (req: Request, res: Response) => handleCallback(req, res);

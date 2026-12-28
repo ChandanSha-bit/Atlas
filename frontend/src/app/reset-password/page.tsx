@@ -5,6 +5,7 @@ import Image from "next/image";
 import Link from "next/link";
 import toast, { Toaster } from "react-hot-toast";
 import api from "@/lib/axios";
+import { getApiErrorMessage } from "@/lib/errors";
 
 export default function ResetPassword() {
   const [email, setEmail] = useState("");
@@ -16,12 +17,11 @@ export default function ResetPassword() {
     setLoading(true);
 
     try {
-      const res = await api.post("/auth/forgot-password", { email });
+      await api.post("/auth/forgot-password", { email });
       toast.success("Password reset link sent to your email!");
       setEmailSent(true);
-    } catch (error: any) {
-      const message = error.response?.data?.message || "Failed to send reset email.";
-      toast.error(message);
+    } catch (error: unknown) {
+      toast.error(getApiErrorMessage(error, "Failed to send reset email."));
     } finally {
       setLoading(false);
     }
@@ -60,7 +60,7 @@ export default function ResetPassword() {
             <>
               <h1 className="font-headline-md text-headline-md text-primary mb-3">Reset Password</h1>
               <p className="font-body-md text-body-md text-on-surface-variant mb-8 px-2">
-                Enter your email address and we'll send you a link to reset your password.
+                Enter your email address and we&apos;ll send you a link to reset your password.
               </p>
               
               <form onSubmit={handleSubmit} className="space-y-6 text-left">
@@ -101,7 +101,7 @@ export default function ResetPassword() {
               </div>
               <h1 className="font-headline-md text-headline-md text-primary mb-3">Check Your Email</h1>
               <p className="font-body-md text-body-md text-on-surface-variant mb-8 px-2">
-                We've sent a password reset link to <strong>{email}</strong>. 
+                We&apos;ve sent a password reset link to <strong>{email}</strong>. 
                 Please check your inbox and follow the instructions.
               </p>
               <p className="text-sm text-on-surface-variant/70 mb-6">

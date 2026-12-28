@@ -50,9 +50,15 @@ Move Atlas beyond plain chat into an intelligent workspace.
 ---
 
 ## Phase 4: Architecture, Reliability & DevOps
-- [ ] **Redis caching & background queues** (e.g., BullMQ for async image generation, document ingestion/chunking, and email jobs).
-- [ ] **Observability** (structured logging with request IDs, latency/error metrics, health & readiness endpoints `/health`).
-- [ ] **Stronger auth & security** (refresh tokens/rotation, handle deleted users in `authMiddleware.ts`, stricter rate limits, input sanitization).
-- [ ] **Docker & local orchestration** (`docker-compose.yml` for backend, frontend, MongoDB, Redis).
-- [ ] **CI pipeline** (GitHub Actions for lint, typecheck, and tests on PRs).
-- [ ] **UI/UX polish**: Chat search, export (Markdown/JSON), keyboard shortcuts, and regenerate/edit-message flows.
+- [x] **Redis caching & background queues** (e.g., BullMQ for async image generation, document ingestion/chunking, and email jobs). *(2026-12-28)*
+  - BullMQ queues/workers (`backend/services/jobs/`) for email, document ingestion and image generation; inline fallback when `REDIS_URL` is absent/disabled. Document/image uploads return `202` + job status endpoints when queues are enabled.
+- [x] **Observability** (structured logging with request IDs, latency/error metrics, health & readiness endpoints `/health`). *(2026-12-28)*
+  - JSON logs in production, request-scoped logs with `X-Request-Id`, in-memory metrics, `/health`, `/ready` and `/metrics` (optional `METRICS_TOKEN`).
+- [x] **Stronger auth & security** (refresh tokens/rotation, handle deleted users in `authMiddleware.ts`, stricter rate limits, input sanitization). *(2026-12-28)*
+  - Short-lived access tokens (`15m` default), hashed rotating refresh tokens (`POST /api/auth/refresh`, `/logout`), deleted-user rejection, scoped rate limiters, `$`/dot/prototype/null-byte sanitization.
+- [x] **Docker & local orchestration** (`docker-compose.yml` for backend, frontend, MongoDB, Redis). *(2026-12-28)*
+  - Multi-stage Dockerfiles for backend/frontend, compose stack with healthchecks, Next.js standalone output.
+- [x] **CI pipeline** (GitHub Actions for lint, typecheck, and tests on PRs). *(2026-12-28)*
+  - `.github/workflows/ci.yml` runs backend build + Bun tests and frontend TypeScript + ESLint on pushes/PRs to `main`.
+- [x] **UI/UX polish**: Chat search, export (Markdown/JSON), keyboard shortcuts, and regenerate/edit-message flows. *(2026-12-28)*
+  - Sidebar conversation search (`Ctrl+K`), Markdown/JSON export, `Ctrl+/` composer focus and `Ctrl+Shift+O` new chat, message edit & resend and last-reply regeneration with automatic token refresh on stream requests.

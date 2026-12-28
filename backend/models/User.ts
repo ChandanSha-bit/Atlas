@@ -28,6 +28,8 @@ export interface IUserDocument extends Document {
   isVerified: boolean;
   verificationToken?: string;
   verificationExpire?: Date;
+  refreshTokenHash?: string;
+  refreshTokenExpire?: Date;
   matchPassword(enteredPassword: string): Promise<boolean>;
 }
 
@@ -103,6 +105,14 @@ const UserSchema = new Schema<IUserDocument>({
   },
   verificationToken: String,
   verificationExpire: Date,
+  refreshTokenHash: {
+    type: String,
+    select: false,
+  },
+  refreshTokenExpire: {
+    type: Date,
+    select: false,
+  },
   linkedAccounts: [{
     provider: { type: String, enum: ['google', 'github'], required: true },
     providerId: { type: String, required: true },

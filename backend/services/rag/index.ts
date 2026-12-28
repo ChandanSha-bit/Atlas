@@ -31,6 +31,7 @@ export {
   MAX_FILE_SIZE_BYTES,
   MAX_EXTRACTED_CHARS,
   ingestDocument,
+  sanitizeFilename,
 } from './ingest';
 export {
   DEFAULT_RAG_TOP_K,

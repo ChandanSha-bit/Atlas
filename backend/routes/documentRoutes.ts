@@ -1,8 +1,14 @@
 import express, { Request, Response, NextFunction } from 'express';
 import multer from 'multer';
 import { protect } from '../middleware/authMiddleware';
-import { uploadDocument, listDocuments, deleteDocument } from '../controllers/documentController';
+import {
+  uploadDocument,
+  listDocuments,
+  deleteDocument,
+  getDocumentJobStatus,
+} from '../controllers/documentController';
 import { MAX_FILE_SIZE_BYTES } from '../services/rag';
+import { uploadLimiter } from '../middleware/rateLimiters';
 
 const router = express.Router();
 
@@ -43,8 +49,9 @@ const uploadSingleFile = (req: Request, res: Response, next: NextFunction) => {
 
 router.route('/')
   .get(protect, listDocuments)
-  .post(protect, uploadSingleFile, uploadDocument);
+  .post(protect, uploadLimiter, uploadSingleFile, uploadDocument);
 
+router.get('/jobs/:jobId', protect, getDocumentJobStatus);
 router.delete('/:id', protect, deleteDocument);
 
 export default router;

@@ -288,6 +288,9 @@ export const streamMessage = async (req: Request, res: Response) => {
 
   try {
     const { message, chatId } = req.body;
+    const regenerate = req.body.regenerate === true;
+    const editMessageId =
+      typeof req.body.editMessageId === 'string' ? req.body.editMessageId.trim() : '';
     const user = req.user!;
     const currentEnergy = user.energy ?? 100;
 
@@ -298,12 +301,30 @@ export const streamMessage = async (req: Request, res: Response) => {
       });
     }
 
+    const trimmedMessage = typeof message === 'string' ? message.trim() : '';
+    if (!regenerate) {
+      if (!trimmedMessage) {
+        return res.status(400).json({ success: false, message: 'Message is required.' });
+      }
+      if (trimmedMessage.length > 20000) {
+        return res.status(400).json({
+          success: false,
+          message: 'Message is too long (maximum 20,000 characters).',
+        });
+      }
+    }
+
     let chat;
     if (chatId) {
       chat = await Chat.findById(chatId);
       if (!chat || chat.user.toString() !== user.id) {
         return res.status(404).json({ success: false, message: 'Chat session not found.' });
       }
+    } else if (regenerate || editMessageId) {
+      return res.status(400).json({
+        success: false,
+        message: 'A chat id is required for this action.',
+      });
     }
 
     const resolved = resolveChatSettings(
@@ -331,12 +352,51 @@ export const streamMessage = async (req: Request, res: Response) => {
       chat.systemPrompt = systemPrompt;
     }
 
-    chat.messages.push({ role: 'user', content: message });
-    if (chat.messages.length === 1) {
-      chat.title = message.length > 60 ? message.slice(0, 57) + '...' : message;
+    if (regenerate) {
+      let lastAssistantIndex = -1;
+      for (let i = chat.messages.length - 1; i >= 0; i--) {
+        if (chat.messages[i].role === 'assistant') {
+          lastAssistantIndex = i;
+          break;
+        }
+      }
+      if (lastAssistantIndex < 0) {
+        return res.status(400).json({ success: false, message: 'Nothing to regenerate yet.' });
+      }
+      chat.messages.splice(lastAssistantIndex);
+      const hasUserMessage = chat.messages.some(
+        (entry: any) => entry.role === 'user' && entry.type !== 'image'
+      );
+      if (!hasUserMessage) {
+        return res.status(400).json({ success: false, message: 'No user message to regenerate from.' });
+      }
+    } else if (editMessageId) {
+      const editIndex = chat.messages.findIndex(
+        (entry: any) =>
+          String(entry._id) === editMessageId && entry.role === 'user'
+      );
+      if (editIndex < 0) {
+        return res.status(404).json({ success: false, message: 'Message not found.' });
+      }
+      chat.messages.splice(editIndex);
+      chat.messages.push({ role: 'user', content: trimmedMessage });
+      if (editIndex === 0) {
+        chat.title =
+          trimmedMessage.length > 60 ? trimmedMessage.slice(0, 57) + '...' : trimmedMessage;
+      }
+    } else {
+      chat.messages.push({ role: 'user', content: trimmedMessage });
+      if (chat.messages.length === 1) {
+        chat.title =
+          trimmedMessage.length > 60 ? trimmedMessage.slice(0, 57) + '...' : trimmedMessage;
+      }
     }
 
     const { messages: contextMessages, sources } = await buildModelContext(chat, persona);
+    const createdUserMessage =
+      !regenerate && chat.messages.length > 0
+        ? chat.messages[chat.messages.length - 1]
+        : null;
 
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
@@ -349,6 +409,7 @@ export const streamMessage = async (req: Request, res: Response) => {
       chatId: chat._id,
       model: model.id,
       persona,
+      ...(createdUserMessage?._id ? { userMessageId: String(createdUserMessage._id) } : {}),
       ...(sources.length > 0 ? { sources } : {}),
     });
 
@@ -363,6 +424,7 @@ export const streamMessage = async (req: Request, res: Response) => {
       }
     }
 
+    let createdAssistantMessage: any = null;
     if (fullContent) {
       chat.messages.push({
         role: 'assistant',
@@ -370,6 +432,7 @@ export const streamMessage = async (req: Request, res: Response) => {
         modelId: model.id,
         ...(sources.length > 0 ? { sources } : {}),
       });
+      createdAssistantMessage = chat.messages[chat.messages.length - 1];
     }
     chat.lastActive = new Date();
     await chat.save();
@@ -388,7 +451,15 @@ export const streamMessage = async (req: Request, res: Response) => {
     }
 
     if (!clientAborted) {
-      sendEvent({ type: 'done', chatId: chat._id, energy: newEnergy });
+      sendEvent({
+        type: 'done',
+        chatId: chat._id,
+        energy: newEnergy,
+        title: chat.title,
+        ...(createdAssistantMessage?._id
+          ? { assistantMessageId: String(createdAssistantMessage._id) }
+          : {}),
+      });
     }
     if (!res.writableEnded) {
       res.end();

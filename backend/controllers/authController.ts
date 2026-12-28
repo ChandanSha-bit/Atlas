@@ -1,16 +1,10 @@
 import { Request, Response } from 'express';
 import User from '../models/User';
-import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
-import sendEmail from '../utils/sendEmail';
+import { queueEmail } from '../services/jobs';
 import logger from '../utils/logger';
 import { getCache, setCache, delCache } from '../config/redis';
-
-const generateToken = (id: string) => {
-  return jwt.sign({ id }, process.env.JWT_SECRET!, {
-    expiresIn: process.env.JWT_EXPIRE as any,
-  });
-};
+import { clearRefreshToken, hashRefreshToken, issueTokenPair } from '../services/auth';
 
 export const registerUser = async (req: Request, res: Response) => {
   try {
@@ -32,7 +26,7 @@ export const registerUser = async (req: Request, res: Response) => {
       const verifyUrl = `${process.env.FRONTEND_URL}/verify-email?token=${verificationToken}`;
 
       try {
-        await sendEmail({
+        await queueEmail({
           email: user.email,
           subject: 'Atlas — Verify Your Email',
           message: `Welcome to Atlas! Please verify your email by clicking: ${verifyUrl}`,
@@ -62,10 +56,13 @@ export const registerUser = async (req: Request, res: Response) => {
         logger.error('Verification email failed to send');
       }
 
+      const tokens = await issueTokenPair(user);
+
       res.status(201).json({
         success: true,
         message: 'Account created. Please check your email to verify your account.',
-        token: generateToken(user._id.toString()),
+        token: tokens.token,
+        refreshToken: tokens.refreshToken,
         user: { _id: user._id, name: user.name, email: user.email, bio: user.bio, avatarUrl: user.avatarUrl, provider: user.provider, isVerified: user.isVerified },
       });
     }
@@ -92,9 +89,12 @@ export const loginUser = async (req: Request, res: Response) => {
       });
     }
 
+    const tokens = await issueTokenPair(user);
+
     res.status(200).json({
       success: true,
-      token: generateToken(user._id.toString()),
+      token: tokens.token,
+      refreshToken: tokens.refreshToken,
       user: { _id: user._id, name: user.name, email: user.email, bio: user.bio, avatarUrl: user.avatarUrl, provider: user.provider, isVerified: user.isVerified },
     });
   } catch (error: any) {
@@ -141,12 +141,13 @@ export const verifyEmail = async (req: Request, res: Response) => {
     user.verificationExpire = undefined;
     await user.save({ validateBeforeSave: false });
 
-    const token = generateToken(user._id.toString());
+    const tokens = await issueTokenPair(user);
 
     res.status(200).json({
       success: true,
       message: 'Email verified successfully',
-      token,
+      token: tokens.token,
+      refreshToken: tokens.refreshToken,
       user: {
         _id: user._id,
         name: user.name,
@@ -183,7 +184,7 @@ export const resendVerification = async (req: Request, res: Response) => {
 
     const verifyUrl = `${process.env.FRONTEND_URL}/verify-email?token=${verificationToken}`;
 
-    await sendEmail({
+    await queueEmail({
       email: user.email,
       subject: 'Atlas — Verify Your Email',
       message: `Please verify your email by clicking: ${verifyUrl}`,
@@ -237,7 +238,7 @@ export const forgotPassword = async (req: Request, res: Response) => {
     const resetUrl = `${process.env.FRONTEND_URL}/new-password?token=${resetToken}`;
 
     try {
-      await sendEmail({
+      await queueEmail({
         email: user.email,
         subject: 'Atlas Password Reset Request',
         message: `You are receiving this email because you (or someone else) has requested the reset of a password. Please click the link below to reset your password:\n\n${resetUrl}\n\nThis link will expire in 10 minutes.`,
@@ -300,12 +301,13 @@ export const resetPassword = async (req: Request, res: Response) => {
     user.resetPasswordExpire = undefined;
     await user.save();
 
-    const token = generateToken(user._id.toString());
+    const tokens = await issueTokenPair(user);
 
     res.status(200).json({
       success: true,
       message: 'Password reset successful',
-      token,
+      token: tokens.token,
+      refreshToken: tokens.refreshToken,
       user: {
         _id: user._id,
         name: user.name,
@@ -317,6 +319,60 @@ export const resetPassword = async (req: Request, res: Response) => {
         provider: user.provider
       },
     });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const refreshToken = async (req: Request, res: Response) => {
+  try {
+    const rawToken = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken.trim() : '';
+    if (!rawToken) {
+      return res.status(400).json({ success: false, message: 'Refresh token is required.' });
+    }
+
+    const tokenHash = hashRefreshToken(rawToken);
+    const user = await User.findOne({
+      refreshTokenHash: tokenHash,
+      refreshTokenExpire: { $gt: new Date() },
+    }).select('+password');
+
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Invalid or expired refresh token.' });
+    }
+
+    const tokens = await issueTokenPair(user);
+    await delCache(`user:${user._id}`);
+
+    res.status(200).json({
+      success: true,
+      token: tokens.token,
+      refreshToken: tokens.refreshToken,
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        bio: user.bio,
+        avatarUrl: user.avatarUrl,
+        subscriptionTier: user.subscriptionTier,
+        energy: user.energy,
+        provider: user.provider,
+        isVerified: user.isVerified,
+      },
+    });
+  } catch (error: any) {
+    res.status(500).json({ success: false, message: error.message });
+  }
+};
+
+export const logoutUser = async (req: Request, res: Response) => {
+  try {
+    const rawToken = typeof req.body?.refreshToken === 'string' ? req.body.refreshToken.trim() : '';
+    if (rawToken) {
+      const user = await User.findOne({ refreshTokenHash: hashRefreshToken(rawToken) });
+      if (user) await clearRefreshToken(user);
+    }
+    res.status(200).json({ success: true, message: 'Logged out successfully.' });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }

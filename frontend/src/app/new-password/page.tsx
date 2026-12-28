@@ -6,6 +6,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import toast, { Toaster } from "react-hot-toast";
 import api from "@/lib/axios";
+import { getApiErrorMessage } from "@/lib/errors";
 import { useAuthStore } from "@/store/useAuthStore";
 
 function NewPasswordContent() {
@@ -45,17 +46,16 @@ function NewPasswordContent() {
 
     try {
       const res = await api.put(`/auth/reset-password/${token}`, { password });
-      const { user, token: jwtToken } = res.data;
-      
-      setAuth(user, jwtToken);
+      const { user, token: jwtToken, refreshToken } = res.data;
+
+      setAuth(user, jwtToken, refreshToken);
       toast.success("Password reset successful! Redirecting...");
       
       setTimeout(() => {
         router.push("/chat");
       }, 1500);
-    } catch (error: any) {
-      const message = error.response?.data?.message || "Failed to reset password.";
-      toast.error(message);
+    } catch (error: unknown) {
+      toast.error(getApiErrorMessage(error, "Failed to reset password."));
     } finally {
       setLoading(false);
     }

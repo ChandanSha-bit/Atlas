@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import toast, { Toaster } from "react-hot-toast";
 import api from "@/lib/axios";
+import { getApiErrorMessage } from "@/lib/errors";
 import { useAuthStore } from "@/store/useAuthStore";
 
 function VerifyEmailContent() {
@@ -13,33 +14,44 @@ function VerifyEmailContent() {
   const setAuth = useAuthStore((s) => s.setAuth);
   const user = useAuthStore((s) => s.user);
 
-  const [status, setStatus] = useState<"verifying" | "success" | "error">("verifying");
-  const [errorMsg, setErrorMsg] = useState("");
+  const [result, setResult] = useState<{ status: "success" | "error"; message?: string } | null>(null);
+  const token = searchParams.get("token");
+  const status: "verifying" | "success" | "error" = !token
+    ? "error"
+    : result?.status ?? "verifying";
+  const errorMsg = !token
+    ? "No verification token found in the URL."
+    : result?.message || "";
 
   useEffect(() => {
-    const token = searchParams.get("token");
-
-    if (!token) {
-      setStatus("error");
-      setErrorMsg("No verification token found in the URL.");
-      return;
-    }
+    if (!token) return;
+    let cancelled = false;
 
     const verify = async () => {
       try {
         const res = await api.get(`/auth/verify-email/${token}`);
-        const { user: verifiedUser, token: newToken } = res.data;
-        setAuth(verifiedUser, newToken);
-        setStatus("success");
+        const { user: verifiedUser, token: newToken, refreshToken } = res.data;
+        if (cancelled) return;
+        setAuth(verifiedUser, newToken, refreshToken);
+        setResult({ status: "success" });
         toast.success("Email verified successfully!");
-      } catch (err: any) {
-        setStatus("error");
-        setErrorMsg(err.response?.data?.message || "Verification failed. The link may have expired.");
+      } catch (error: unknown) {
+        if (cancelled) return;
+        setResult({
+          status: "error",
+          message: getApiErrorMessage(
+            error,
+            "Verification failed. The link may have expired."
+          ),
+        });
       }
     };
 
     verify();
-  }, [searchParams, setAuth]);
+    return () => {
+      cancelled = true;
+    };
+  }, [token, setAuth]);
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background p-6">

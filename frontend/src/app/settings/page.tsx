@@ -1,70 +1,98 @@
 "use client";
 
 import Link from "next/link";
-import { useState, useEffect, useRef, type ReactNode } from "react";
+import { useState, useEffect, useRef, useCallback, useSyncExternalStore, type ReactNode } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { useRouter } from "next/navigation";
 import toast, { Toaster } from "react-hot-toast";
 import api from "@/lib/axios";
+import { getApiErrorMessage } from "@/lib/errors";
 import { useAuthStore } from "@/store/useAuthStore";
 
+const subscribeNoop = () => () => {};
+const getClientHydrated = () => true;
+const getServerHydrated = () => false;
+
+const DEFAULT_NOTIFICATIONS = {
+  emailUpdates: true,
+  emailSecurity: true,
+  emailMarketing: false,
+  pushChat: true,
+  pushEnergy: true,
+  pushNewFeatures: false,
+  soundEnabled: true,
+  desktopAlerts: false,
+};
+
+function readStoredNotifications(): typeof DEFAULT_NOTIFICATIONS {
+  try {
+    const raw = window.localStorage.getItem("Atlas-notifications");
+    if (!raw) return DEFAULT_NOTIFICATIONS;
+    return { ...DEFAULT_NOTIFICATIONS, ...(JSON.parse(raw) as Partial<typeof DEFAULT_NOTIFICATIONS>) };
+  } catch {
+    return DEFAULT_NOTIFICATIONS;
+  }
+}
+
+function readStoredTheme(): "light" | "dark" | "system" {
+  try {
+    const saved = window.localStorage.getItem("Atlas-theme");
+    if (saved === "light" || saved === "dark" || saved === "system") return saved;
+  } catch {
+    // Ignore storage errors
+  }
+  return "light";
+}
+
 export default function SettingsPage() {
+  const authReady = useSyncExternalStore(subscribeNoop, getClientHydrated, getServerHydrated);
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-background flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-border/60 border-t-foreground rounded-full animate-spin" />
+      </div>
+    );
+  }
+  return <SettingsContent />;
+}
+
+function SettingsContent() {
   const router = useRouter();
-  const { user, token, logout, setAuth } = useAuthStore();
+  const { user, token, refreshToken, logout, setAuth } = useAuthStore();
   const [activeTab, setActiveTab] = useState("profile");
   const [loading, setLoading] = useState(false);
   const [avatarUploading, setAvatarUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [profileName, setProfileName] = useState("");
-  const [profileEmail, setProfileEmail] = useState("");
-  const [profileBio, setProfileBio] = useState("");
+  const [profileName, setProfileName] = useState(() => user?.name || "");
+  const [profileEmail, setProfileEmail] = useState(() => user?.email || "");
+  const [profileBio, setProfileBio] = useState(() => user?.bio || "");
 
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [confirmNewPassword, setConfirmNewPassword] = useState("");
   const [showPassword, setShowPassword] = useState({ cur: false, new: false, con: false });
 
-  const [selectedTheme, setSelectedTheme] = useState<"light" | "dark" | "system">("light");
+  const [selectedTheme, setSelectedTheme] = useState<"light" | "dark" | "system">(readStoredTheme);
 
-  const [notifications, setNotifications] = useState({
-    emailUpdates: true,
-    emailSecurity: true,
-    emailMarketing: false,
-    pushChat: true,
-    pushEnergy: true,
-    pushNewFeatures: false,
-    soundEnabled: true,
-    desktopAlerts: false,
-  });
+  const [notifications, setNotifications] = useState(readStoredNotifications);
   const [notifSaving, setNotifSaving] = useState(false);
 
   const [deleteModal, setDeleteModal] = useState(false);
 
-  const [authReady, setAuthReady] = useState(false);
-  useEffect(() => { setAuthReady(true); }, []);
-
   useEffect(() => {
-    if (!authReady) return;
-    if (!user) { router.push("/login"); return; }
-    setProfileName(user.name || "");
-    setProfileEmail(user.email || "");
-    setProfileBio(user.bio || "");
-    const savedTheme = localStorage.getItem("Atlas-theme") as "light" | "dark" | "system" | null;
-    if (savedTheme) setSelectedTheme(savedTheme);
-    const savedNotifs = localStorage.getItem("Atlas-notifications");
-    if (savedNotifs) try { setNotifications(JSON.parse(savedNotifs)); } catch { /* use defaults */ }
-  }, [authReady, user, router]);
+    if (!user) router.push("/login");
+  }, [user, router]);
 
-  useEffect(() => { applyTheme(selectedTheme); }, [selectedTheme]);
-
-  const applyTheme = (theme: "light" | "dark" | "system") => {
+  const applyTheme = useCallback((theme: "light" | "dark" | "system") => {
     localStorage.setItem("Atlas-theme", theme);
     const root = document.documentElement;
     if (theme === "dark") root.classList.add("dark");
     else if (theme === "light") root.classList.remove("dark");
     else root.classList.toggle("dark", window.matchMedia("(prefers-color-scheme: dark)").matches);
-  };
+  }, []);
+
+  useEffect(() => { applyTheme(selectedTheme); }, [applyTheme, selectedTheme]);
 
   const handleProfileUpdate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -73,8 +101,8 @@ export default function SettingsPage() {
       const res = await api.put("/user/update-details", { name: profileName, email: profileEmail, bio: profileBio });
       setAuth(res.data.data, token!);
       toast.success("Profile updated");
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || "Update failed");
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Update failed"));
     } finally { setLoading(false); }
   };
 
@@ -87,8 +115,8 @@ export default function SettingsPage() {
       await api.put("/user/update-password", { currentPassword, newPassword });
       toast.success("Password updated");
       setCurrentPassword(""); setNewPassword(""); setConfirmNewPassword("");
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || "Update failed");
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Update failed"));
     } finally { setLoading(false); }
   };
 
@@ -104,8 +132,8 @@ export default function SettingsPage() {
       const res = await api.post("/user/upload-avatar", formData, { headers: { "Content-Type": "multipart/form-data" } });
       setAuth(res.data.data.user, token!);
       toast.success("Avatar updated");
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || "Upload failed");
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Upload failed"));
     } finally {
       setAvatarUploading(false);
       if (fileInputRef.current) fileInputRef.current.value = "";
@@ -116,15 +144,21 @@ export default function SettingsPage() {
     setLoading(true);
     try {
       await api.delete("/user/delete-account");
+      await api.post("/auth/logout", { refreshToken }).catch(() => {});
       logout();
       toast.success("Account deleted");
       router.push("/register");
-    } catch (err: any) {
-      toast.error(err.response?.data?.message || "Delete failed");
+    } catch (err: unknown) {
+      toast.error(getApiErrorMessage(err, "Delete failed"));
     } finally { setLoading(false); setDeleteModal(false); }
   };
 
-  const handleSignOut = () => { logout(); toast.success("Signed out"); router.push("/login"); };
+  const handleSignOut = async () => {
+    await api.post("/auth/logout", { refreshToken }).catch(() => {});
+    logout();
+    toast.success("Signed out");
+    router.push("/login");
+  };
 
   const toggleNotif = (key: string) => {
     setNotifications((prev) => {
@@ -146,14 +180,6 @@ export default function SettingsPage() {
     { id: "security", icon: "security", label: "Security" },
     { id: "notifications", icon: "notifications", label: "Notifications" },
   ];
-
-  if (!authReady) {
-    return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <div className="w-8 h-8 border-2 border-border/60 border-t-foreground rounded-full animate-spin" />
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-background text-foreground p-4 md:p-10 relative overflow-hidden selection:bg-foreground selection:text-background">
@@ -234,6 +260,7 @@ export default function SettingsPage() {
                         <div className="relative group shrink-0">
                           <div className="w-24 h-24 rounded-2xl overflow-hidden bg-gradient-to-br from-foreground to-foreground/80 flex items-center justify-center shadow-lg ring-2 ring-white/80 transition-transform group-hover:scale-[1.03] duration-300">
                             {user?.avatarUrl ? (
+                              // eslint-disable-next-line @next/next/no-img-element -- user-provided avatar URL
                               <img src={user.avatarUrl} alt="" className="w-full h-full object-cover" />
                             ) : (
                               <span className="material-symbols-outlined text-[48px] text-white/80" style={{ fontVariationSettings: "'wght' 200" }}>account_circle</span>
@@ -430,7 +457,7 @@ export default function SettingsPage() {
                             { provider: "google", label: "Google", icon: "google" },
                             { provider: "github", label: "GitHub", icon: "github" },
                           ].map((p) => {
-                            const isLinked = user?.linkedAccounts?.some((a: any) => a.provider === p.provider) || user?.provider === p.provider;
+                            const isLinked = user?.linkedAccounts?.some((a) => a.provider === p.provider) || user?.provider === p.provider;
                             const isPrimary = user?.provider === p.provider;
                             return (
                               <div key={p.provider} className="flex items-center justify-between gap-2 p-3 sm:p-3.5 bg-background/40 hover:bg-background/70 rounded-2xl border border-border hover:border-border transition-all">
@@ -454,8 +481,8 @@ export default function SettingsPage() {
                                           const updated = await api.get("/auth/me");
                                           useAuthStore.getState().setAuth(updated.data.data, useAuthStore.getState().token!);
                                           toast.success(`${p.label} unlinked`);
-                                        } catch (err: any) {
-                                          toast.error(err.response?.data?.message || "Failed to unlink");
+                                        } catch (err: unknown) {
+                                          toast.error(getApiErrorMessage(err, "Failed to unlink"));
                                         }
                                       }} className="text-[10px] sm:text-[11px] font-semibold px-2.5 sm:px-3.5 py-1 sm:py-1.5 rounded-xl bg-background text-red-500 border border-red-200 hover:bg-red-50 hover:border-red-300 transition-all">
                                         Unlink

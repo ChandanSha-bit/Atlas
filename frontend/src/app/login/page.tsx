@@ -8,6 +8,7 @@ import toast, { Toaster } from "react-hot-toast";
 import { FcGoogle } from "react-icons/fc";
 import { FaGithub } from "react-icons/fa";
 import api from "@/lib/axios";
+import { getApiErrorMessage } from "@/lib/errors";
 import { useAuthStore } from "@/store/useAuthStore";
 
 export default function Login() {
@@ -30,18 +31,18 @@ export default function Login() {
 
     try {
       const res = await api.post("/auth/login", { email, password });
-      const { user, token } = res.data;
-      setAuth(user, token);
+      const { user, token, refreshToken } = res.data;
+      setAuth(user, token, refreshToken);
       toast.success(`Welcome back, ${user.name}`);
       router.push("/chat");
-    } catch (error: any) {
-      const data = error.response?.data;
+    } catch (error: unknown) {
+      const data = (error as { response?: { data?: { needsVerification?: boolean; email?: string } } })
+        .response?.data;
       if (data?.needsVerification) {
         setNeedsVerification(true);
         setUnverifiedEmail(data.email || email);
       } else {
-        const message = data?.message || "Synthesis Failed. Check credentials.";
-        toast.error(message);
+        toast.error(getApiErrorMessage(error, "Synthesis Failed. Check credentials."));
       }
     } finally {
       setLoading(false);

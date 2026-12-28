@@ -1,0 +1,10 @@
+node_modules
+.next
+out
+.env
+.env.*
+!.env.example
+!.env.local.example
+bun.lock
+npm-debug.log*
+tsconfig.tsbuildinfo

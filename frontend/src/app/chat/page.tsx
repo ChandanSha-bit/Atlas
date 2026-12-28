@@ -7,7 +7,7 @@ import { useRouter } from "next/navigation";
 
 import toast, { Toaster } from "react-hot-toast";
 
-import api from "@/lib/axios";
+import api, { refreshSession } from "@/lib/axios";
 
 import { useAuthStore } from "@/store/useAuthStore";
 
@@ -34,6 +34,7 @@ interface UploadedDocument {
 }
 
 interface Message {
+  _id?: string;
   role: "user" | "assistant";
   content: string;
   type?: "text" | "image";
@@ -75,6 +76,9 @@ interface StreamEvent {
   model?: string;
   persona?: string;
   sources?: DocumentSource[];
+  userMessageId?: string;
+  assistantMessageId?: string;
+  title?: string;
 }
 
 const API_BASE_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:5000/api";
@@ -123,6 +127,40 @@ const getDocumentIcon = (kind: UploadedDocument["kind"]): string => {
   if (kind === "markdown") return "article";
   return "description";
 };
+
+const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+
+const triggerDownload = (filename: string, content: string, mimeType: string) => {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  document.body.appendChild(anchor);
+  anchor.click();
+  document.body.removeChild(anchor);
+  URL.revokeObjectURL(url);
+};
+
+const sanitizeFileTitle = (title: string): string =>
+  title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 60) || "atlas-conversation";
+
+interface JobStatusResponse {
+  jobId: string;
+  state: string;
+  result?: {
+    imageUrl?: string;
+    energy?: number;
+    documentId?: string;
+    filename?: string;
+    chunkCount?: number;
+  };
+  error?: string;
+}
 
 function readSidebarPreferences(): { width: number; collapsed: boolean } {
   if (typeof window === "undefined") {
@@ -192,6 +230,10 @@ export default function ChatPage() {
   const [activeMenuId, setActiveMenuId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameTitle, setRenameTitle] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const [editingMessageId, setEditingMessageId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState("");
 
   // Mobile sidebar state
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
@@ -234,6 +276,7 @@ export default function ChatPage() {
   useEffect(() => {
     const handleOutsideClick = () => {
       setActiveMenuId(null);
+      setShowExportMenu(false);
     };
     window.addEventListener("click", handleOutsideClick);
     return () => window.removeEventListener("click", handleOutsideClick);
@@ -303,6 +346,8 @@ export default function ChatPage() {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLTextAreaElement>(null);
   const documentInputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement>(null);
   const documentsRequestIdRef = useRef(0);
   const isNearBottomRef = useRef(true);
   const prevMessageCountRef = useRef(0);
@@ -468,22 +513,22 @@ export default function ChatPage() {
     }
   }, [messages, chatId, loading]);
 
-  // --- SEND MESSAGE HANDLER (SSE STREAMING) ---
-  const handleSend = async () => {
-    const trimmed = input.trim();
-    if (!trimmed || loading) return;
+  // --- STREAMING CORE (send / edit / regenerate) ---
+  type StreamMode = "send" | "edit" | "regenerate";
 
-    if (selectedPersona === "custom" && !customPrompt.trim()) {
-      setPersonaPick("custom");
-      setPersonaDraft("");
-      setShowPersonaModal(true);
-      toast.error("Add custom instructions for the Custom persona.");
-      return;
-    }
-
-    const userMessage: Message = { role: "user", content: trimmed };
-    setMessages((prev) => [...prev, userMessage]);
-    setInput("");
+  const runStream = async ({
+    mode,
+    message,
+    editMessageId,
+    previousMessages,
+    optimisticMessages,
+  }: {
+    mode: StreamMode;
+    message?: string;
+    editMessageId?: string;
+    previousMessages: Message[];
+    optimisticMessages: Message[];
+  }) => {
     setLoading(true);
     setIsStreamingText(false);
 
@@ -496,24 +541,34 @@ export default function ChatPage() {
     let streamedContent = "";
     let streamedModelId = selectedModel;
     let streamedSources: DocumentSource[] = [];
+    let streamedUserMessageId: string | undefined;
+    let streamedAssistantMessageId: string | undefined;
+    let streamedTitle: string | undefined;
 
     try {
-      const token = useAuthStore.getState().token;
-      const response = await fetch(`${API_BASE_URL}/chat/stream`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        },
-        body: JSON.stringify({
-          message: trimmed,
-          chatId: streamedChatId,
-          model: selectedModel,
-          persona: selectedPersona,
-          ...(selectedPersona === "custom" ? { systemPrompt: customPrompt.trim() } : {}),
-        }),
-        signal: controller.signal,
-      });
+      const makeRequest = (authToken: string | null) =>
+        fetch(`${API_BASE_URL}/chat/stream`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
+          },
+          body: JSON.stringify({
+            ...(mode === "regenerate" ? { regenerate: true } : { message }),
+            ...(mode === "edit" && editMessageId ? { editMessageId } : {}),
+            chatId: streamedChatId,
+            model: selectedModel,
+            persona: selectedPersona,
+            ...(selectedPersona === "custom" ? { systemPrompt: customPrompt.trim() } : {}),
+          }),
+          signal: controller.signal,
+        });
+
+      let response = await makeRequest(useAuthStore.getState().token);
+      if (response.status === 401) {
+        const newToken = await refreshSession();
+        if (newToken) response = await makeRequest(newToken);
+      }
 
       if (!response.ok) {
         let errorMessage = "Neural link failed. Please try again.";
@@ -532,8 +587,22 @@ export default function ChatPage() {
           metaReceived = true;
           if (event.model) streamedModelId = event.model;
           streamedSources = Array.isArray(event.sources) ? event.sources : [];
+          streamedUserMessageId = event.userMessageId;
           const newChatId = event.chatId;
           setChatId(newChatId);
+          if (event.userMessageId) {
+            const userMessageId = event.userMessageId;
+            setMessages((prev) => {
+              const next = [...prev];
+              for (let i = next.length - 1; i >= 0; i--) {
+                if (next[i].role === "user" && !next[i]._id) {
+                  next[i] = { ...next[i], _id: userMessageId };
+                  break;
+                }
+              }
+              return next;
+            });
+          }
           setChatHistory((prev) => {
             const existing = prev.find((c) => c._id === newChatId);
             if (existing) {
@@ -543,9 +612,10 @@ export default function ChatPage() {
                   : c
               );
             }
+            const initialText = (message || "New Conversation").trim();
             const newChat: Chat = {
               _id: newChatId,
-              title: trimmed.length > 60 ? trimmed.slice(0, 57) + "..." : trimmed,
+              title: initialText.length > 60 ? initialText.slice(0, 57) + "..." : initialText,
               messages: [],
               modelId: selectedModel,
               persona: selectedPersona,
@@ -581,8 +651,28 @@ export default function ChatPage() {
           });
           setIsStreamingText(true);
         } else if (event.type === "done") {
+          streamedAssistantMessageId = event.assistantMessageId;
+          streamedTitle = event.title;
           if (event.energy !== undefined) {
             useAuthStore.getState().updateEnergy(event.energy);
+          }
+          if (event.assistantMessageId) {
+            const assistantMessageId = event.assistantMessageId;
+            setMessages((prev) => {
+              const next = [...prev];
+              const last = next[next.length - 1];
+              if (last && last.role === "assistant") {
+                next[next.length - 1] = { ...last, _id: assistantMessageId };
+              }
+              return next;
+            });
+          }
+          if (event.title) {
+            const updatedTitle = event.title;
+            const targetChatId = streamedChatId;
+            setChatHistory((prev) =>
+              prev.map((c) => (c._id === targetChatId ? { ...c, title: updatedTitle } : c))
+            );
           }
         } else if (event.type === "error") {
           streamErrored = true;
@@ -601,8 +691,10 @@ export default function ChatPage() {
         console.error("Chat request failed:", error);
         toast.error(streamError?.message || "Neural link failed. Please try again.");
         if (!receivedAny) {
-          setMessages((prev) => prev.slice(0, -1));
-          setInput((current) => (current ? current : trimmed));
+          setMessages(previousMessages);
+          if (mode === "send" && message) {
+            setInput((current) => (current ? current : message));
+          }
         }
       }
     } finally {
@@ -612,12 +704,19 @@ export default function ChatPage() {
       if (streamedChatId && metaReceived) {
         const assistantMessage: Message | null = streamedContent
           ? {
+              _id: streamedAssistantMessageId,
               role: "assistant",
               content: streamedContent,
               modelId: streamedModelId,
               ...(streamedSources.length > 0 ? { sources: streamedSources } : {}),
             }
           : null;
+        const finalMessages: Message[] = optimisticMessages.map((entry) =>
+          entry.role === "user" && !entry._id && streamedUserMessageId
+            ? { ...entry, _id: streamedUserMessageId }
+            : entry
+        );
+        if (assistantMessage) finalMessages.push(assistantMessage);
         setChatHistory((prev) => {
           const existing = prev.find((c) => c._id === streamedChatId);
           if (!existing) return prev;
@@ -625,11 +724,8 @@ export default function ChatPage() {
             ...existing,
             modelId: selectedModel,
             persona: selectedPersona,
-            messages: [
-              ...existing.messages,
-              userMessage,
-              ...(assistantMessage ? [assistantMessage] : []),
-            ],
+            title: streamedTitle || existing.title,
+            messages: finalMessages,
           };
           return [updated, ...prev.filter((c) => c._id !== streamedChatId)];
         });
@@ -637,6 +733,85 @@ export default function ChatPage() {
       setLoading(false);
       setIsStreamingText(false);
     }
+  };
+
+  const handleSend = async () => {
+    const trimmed = input.trim();
+    if (!trimmed || loading) return;
+
+    if (selectedPersona === "custom" && !customPrompt.trim()) {
+      setPersonaPick("custom");
+      setPersonaDraft("");
+      setShowPersonaModal(true);
+      toast.error("Add custom instructions for the Custom persona.");
+      return;
+    }
+
+    const previousMessages = messages;
+    const userMessage: Message = { role: "user", content: trimmed };
+    const optimisticMessages = [...previousMessages, userMessage];
+    setMessages(optimisticMessages);
+    setInput("");
+    setEditingMessageId(null);
+    await runStream({
+      mode: "send",
+      message: trimmed,
+      previousMessages,
+      optimisticMessages,
+    });
+  };
+
+  const handleRegenerate = async () => {
+    if (loading || !chatId) return;
+    let lastAssistantIndex = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "assistant") {
+        lastAssistantIndex = i;
+        break;
+      }
+    }
+    if (lastAssistantIndex < 0) {
+      toast.error("Nothing to regenerate yet.");
+      return;
+    }
+    const previousMessages = messages;
+    const optimisticMessages = messages.slice(0, lastAssistantIndex);
+    setMessages(optimisticMessages);
+    setEditingMessageId(null);
+    await runStream({ mode: "regenerate", previousMessages, optimisticMessages });
+  };
+
+  const handleEditSubmit = async (msg: Message) => {
+    const trimmed = editDraft.trim();
+    if (!trimmed || loading) return;
+    if (!msg._id) {
+      toast.error("This message can't be edited yet. Reload the chat and try again.");
+      return;
+    }
+    if (trimmed.length > 20000) {
+      toast.error("Message is too long (maximum 20,000 characters).");
+      return;
+    }
+    const editIndex = messages.findIndex((entry) => entry._id === msg._id);
+    if (editIndex < 0) {
+      toast.error("Message not found.");
+      return;
+    }
+    const previousMessages = messages;
+    const optimisticMessages: Message[] = [
+      ...messages.slice(0, editIndex),
+      { role: "user", content: trimmed },
+    ];
+    setMessages(optimisticMessages);
+    setEditingMessageId(null);
+    setEditDraft("");
+    await runStream({
+      mode: "edit",
+      message: trimmed,
+      editMessageId: msg._id,
+      previousMessages,
+      optimisticMessages,
+    });
   };
 
   const handleStopStreaming = () => {
@@ -712,7 +887,39 @@ export default function ChatPage() {
         quality: imageQuality,
       });
 
-      const imageUrl = res.data.data;
+      let imageUrl = "";
+      let energy: number | undefined = res.data.energy;
+      const queuedJob = res.data?.data as { jobId?: string } | string | undefined;
+
+      if (res.status === 202 && queuedJob && typeof queuedJob === "object" && queuedJob.jobId) {
+        const jobId = queuedJob.jobId;
+        const deadline = Date.now() + 180000;
+        let finished = false;
+        while (Date.now() < deadline) {
+          await sleep(2000);
+          const statusRes = await api.get(`/images/jobs/${jobId}`);
+          const job = statusRes.data?.data as JobStatusResponse | undefined;
+          if (!job) continue;
+          if (job.state === "completed" && job.result?.imageUrl) {
+            imageUrl = job.result.imageUrl;
+            energy = job.result.energy ?? energy;
+            finished = true;
+            break;
+          }
+          if (job.state === "failed") {
+            throw new Error(job.error || "Image generation failed.");
+          }
+        }
+        if (!finished) {
+          throw new Error("Image generation timed out. Please try again.");
+        }
+      } else {
+        imageUrl = typeof res.data.data === "string" ? res.data.data : "";
+      }
+
+      if (!imageUrl) {
+        throw new Error("Image generation did not return an image.");
+      }
 
       const userMsg: Message = { role: "user", content: prompt };
       const imageMsg: Message = { role: "assistant", content: "Generated image", type: "image", imageUrl };
@@ -758,8 +965,8 @@ export default function ChatPage() {
         }
       }
 
-      if (res.data.energy !== undefined) {
-        useAuthStore.getState().updateEnergy(res.data.energy);
+      if (energy !== undefined) {
+        useAuthStore.getState().updateEnergy(energy);
       }
 
       setShowImageModal(false);
@@ -794,13 +1001,60 @@ export default function ChatPage() {
       const uploaded = res.data?.data as UploadedDocument | undefined;
       if (uploaded) {
         setDocuments((prev) => [uploaded, ...prev.filter((doc) => doc._id !== uploaded._id)]);
-        toast.success(`"${uploaded.filename}" indexed — ask anything about it.`);
+        if (res.status === 202 || uploaded.status === "processing") {
+          toast.success(`"${uploaded.filename}" uploaded — indexing in the background.`);
+          void pollDocumentJob(uploaded._id);
+        } else {
+          toast.success(`"${uploaded.filename}" indexed — ask anything about it.`);
+        }
       }
     } catch (error: unknown) {
       toast.error(getRequestErrorMessage(error, "Failed to upload document."));
     } finally {
       setUploadingDocument(false);
     }
+  };
+
+  const pollDocumentJob = async (jobId: string) => {
+    const deadline = Date.now() + 180000;
+    while (Date.now() < deadline) {
+      await sleep(1500);
+      try {
+        const statusRes = await api.get(`/documents/jobs/${jobId}`);
+        const job = statusRes.data?.data as JobStatusResponse | undefined;
+        if (!job) continue;
+        if (job.state === "completed" && job.result) {
+          const result = job.result;
+          setDocuments((prev) =>
+            prev.map((doc) =>
+              doc._id === jobId
+                ? {
+                    ...doc,
+                    _id: result.documentId || doc._id,
+                    filename: result.filename || doc.filename,
+                    title: result.filename || doc.title,
+                    chunkCount: result.chunkCount ?? doc.chunkCount,
+                    status: "ready",
+                  }
+                : doc
+            )
+          );
+          toast.success(`"${result.filename || "Document"}" indexed — ask anything about it.`);
+          return;
+        }
+        if (job.state === "failed") {
+          setDocuments((prev) => prev.filter((doc) => doc._id !== jobId));
+          toast.error(job.error || "Document indexing failed.");
+          return;
+        }
+      } catch {
+        // Keep polling until the deadline if a status request fails transiently.
+      }
+    }
+    setDocuments((prev) =>
+      prev.map((doc) => (doc._id === jobId ? { ...doc, status: "failed" } : doc))
+    );
+    toast.error("Document indexing timed out.");
   };
 
   const handleDeleteDocument = async (documentId: string) => {
@@ -834,13 +1088,16 @@ export default function ChatPage() {
   };
 
   // --- NEW CHAT ---
-  const handleNewChat = () => {
+  const handleNewChat = useCallback(() => {
     abortStreamRef.current?.abort();
     setMessages([]);
     setChatId(null);
     setInput("");
+    setEditingMessageId(null);
+    setEditDraft("");
+    setShowExportMenu(false);
     setMobileSidebarOpen(false);
-  };
+  }, []);
 
   // --- SELECT CHAT ---
   const handleSelectChat = (chat: Chat) => {
@@ -850,8 +1107,113 @@ export default function ChatPage() {
     setSelectedModel(chat.modelId || DEFAULT_MODEL_ID);
     setSelectedPersona(chat.persona || DEFAULT_PERSONA_ID);
     setCustomPrompt(chat.systemPrompt || "");
+    setEditingMessageId(null);
+    setEditDraft("");
     setMobileSidebarOpen(false);
   };
+
+  // --- KEYBOARD SHORTCUTS ---
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if (!event.metaKey && !event.ctrlKey) return;
+      const key = event.key.toLowerCase();
+
+      if (key === "k") {
+        event.preventDefault();
+        if (window.matchMedia("(min-width: 768px)").matches) {
+          setIsCollapsed(false);
+          requestAnimationFrame(() => searchInputRef.current?.focus());
+        } else {
+          setMobileSidebarOpen(true);
+          window.setTimeout(() => mobileSearchInputRef.current?.focus(), 180);
+        }
+      } else if (key === "/") {
+        event.preventDefault();
+        composerRef.current?.focus();
+      } else if (event.shiftKey && key === "o") {
+        event.preventDefault();
+        handleNewChat();
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, [handleNewChat]);
+
+  // --- EXPORT CONVERSATION ---
+  const currentChat = chatHistory.find((chat) => chat._id === chatId);
+  const exportTitle =
+    currentChat?.title ||
+    messages.find((m) => m.role === "user")?.content.slice(0, 50) ||
+    "Atlas conversation";
+
+  const handleExport = (format: "markdown" | "json") => {
+    setShowExportMenu(false);
+    if (messages.length === 0) {
+      toast.error("Nothing to export yet.");
+      return;
+    }
+    const baseName = sanitizeFileTitle(exportTitle);
+    if (format === "json") {
+      const payload = {
+        title: exportTitle,
+        exportedAt: new Date().toISOString(),
+        chatId,
+        modelId: selectedModel,
+        persona: selectedPersona,
+        messages: messages.map((message) => ({
+          role: message.role,
+          content: message.content,
+          type: message.type || "text",
+          ...(message.imageUrl ? { imageUrl: message.imageUrl } : {}),
+          ...(message.modelId ? { modelId: message.modelId } : {}),
+          ...(message.sources?.length ? { sources: message.sources } : {}),
+        })),
+      };
+      triggerDownload(
+        `${baseName}.json`,
+        JSON.stringify(payload, null, 2),
+        "application/json"
+      );
+    } else {
+      const lines: string[] = [
+        `# ${exportTitle}`,
+        "",
+        `_Exported from Atlas on ${new Date().toLocaleString()}_`,
+        "",
+      ];
+      for (const message of messages) {
+        lines.push(message.role === "user" ? "## You" : "## Atlas", "");
+        if (message.type === "image" && message.imageUrl) {
+          lines.push(`![Generated image](${message.imageUrl})`);
+        } else {
+          lines.push(message.content);
+        }
+        if (message.role === "assistant" && message.sources?.length) {
+          lines.push(
+            "",
+            `**Sources:** ${message.sources
+              .map((source, index) => `[${index + 1}] ${source.title}`)
+              .join(", ")}`
+          );
+        }
+        lines.push("");
+      }
+      triggerDownload(`${baseName}.md`, lines.join("\n"), "text/markdown");
+    }
+    toast.success(`Exported as ${format === "json" ? "JSON" : "Markdown"}`);
+  };
+
+  // --- SEARCH CHATS ---
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredChats = normalizedSearch
+    ? chatHistory.filter((chat) => {
+        const title = (chat.title || "").toLowerCase();
+        if (title.includes(normalizedSearch)) return true;
+        return (chat.messages || []).some((message) =>
+          (message.content || "").toLowerCase().includes(normalizedSearch)
+        );
+      })
+    : chatHistory;
 
   // --- RENAME CHAT ---
   const handleRenameConfirm = async (id: string) => {
@@ -871,6 +1233,13 @@ export default function ChatPage() {
     } finally {
       setRenamingId(null);
     }
+  };
+
+  const handleLogout = async () => {
+    const refreshToken = useAuthStore.getState().refreshToken;
+    await api.post("/auth/logout", { refreshToken }).catch(() => {});
+    useAuthStore.getState().logout();
+    router.push("/login");
   };
 
   // --- DELETE CHAT ---
@@ -919,21 +1288,55 @@ export default function ChatPage() {
       >
         <span className="material-symbols-outlined text-[20px]">add_box</span>
         New Chat
+        <span className="hidden lg:inline text-[9px] font-normal opacity-40 ml-auto">Ctrl+Shift+O</span>
       </button>
 
+      <div className="relative mb-4">
+        <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[16px] text-on-surface-variant/50 pointer-events-none">search</span>
+        <input
+          ref={isMobile ? mobileSearchInputRef : searchInputRef}
+          type="search"
+          value={searchQuery}
+          onChange={(e) => setSearchQuery(e.target.value)}
+          placeholder="Search chats (Ctrl+K)"
+          aria-label="Search conversations"
+          className="w-full bg-background/60 border border-border rounded-lg pl-8 pr-7 py-1.5 text-[12px] text-on-surface placeholder:text-on-surface-variant/50 outline-none focus:border-foreground/30 focus:ring-1 focus:ring-foreground/10"
+        />
+        {searchQuery && (
+          <button
+            type="button"
+            aria-label="Clear search"
+            title="Clear search"
+            onClick={() => setSearchQuery("")}
+            className="absolute right-2 top-1/2 -translate-y-1/2 text-on-surface-variant/60 hover:text-foreground"
+          >
+            <span className="material-symbols-outlined text-[15px]">close</span>
+          </button>
+        )}
+      </div>
+
       <div className="flex-1 overflow-y-auto pr-2 flex flex-col gap-1">
-        <p className="px-2 mb-1.5 font-label-sm text-[11px] text-outline uppercase tracking-wider">History</p>
-        {chatHistory.length === 0 && loadingHistory && (
+        <div className="flex items-center justify-between px-2 mb-1.5">
+          <p className="font-label-sm text-[11px] text-outline uppercase tracking-wider">History</p>
+          {normalizedSearch && (
+            <span className="text-[10px] text-on-surface-variant/50">
+              {filteredChats.length} match{filteredChats.length === 1 ? "" : "es"}
+            </span>
+          )}
+        </div>
+        {filteredChats.length === 0 && loadingHistory && (
           <div className="flex items-center gap-2 px-2 py-3">
             <span className="w-1.5 h-1.5 rounded-full bg-foreground/30 animate-bounce [animation-delay:0ms]" />
             <span className="w-1.5 h-1.5 rounded-full bg-foreground/30 animate-bounce [animation-delay:150ms]" />
             <span className="w-1.5 h-1.5 rounded-full bg-foreground/30 animate-bounce [animation-delay:300ms]" />
           </div>
         )}
-        {chatHistory.length === 0 && !loadingHistory && (
-          <p className="px-2 text-[12px] text-on-surface-variant/50 italic">No conversations yet.</p>
+        {filteredChats.length === 0 && !loadingHistory && (
+          <p className="px-2 text-[12px] text-on-surface-variant/50 italic">
+            {chatHistory.length === 0 ? "No conversations yet." : "No matching conversations."}
+          </p>
         )}
-        {chatHistory.map((chat) => (
+        {filteredChats.map((chat) => (
           <div
             key={chat._id}
             role="button"
@@ -1197,10 +1600,49 @@ export default function ChatPage() {
             </button>
             <span className="text-foreground font-semibold border-b-2 border-foreground pb-1 font-label-md text-label-md">Chat</span>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-3">
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setShowExportMenu((prev) => !prev)}
+                disabled={messages.length === 0}
+                aria-haspopup="menu"
+                aria-expanded={showExportMenu}
+                title="Export conversation"
+                className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-border bg-background/60 text-[12px] font-medium text-on-surface-variant hover:text-foreground hover:border-foreground/30 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <span className="material-symbols-outlined text-[17px]">download</span>
+                Export
+              </button>
+              {showExportMenu && (
+                <div
+                  role="menu"
+                  className="absolute right-0 top-10 z-50 min-w-[180px] bg-background/95 backdrop-blur-xl border border-border shadow-[0_12px_30px_-10px_rgba(27,48,34,0.18)] rounded-xl py-1 flex flex-col"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleExport("markdown")}
+                    className="flex items-center gap-2 px-3 py-2 text-[12px] text-on-surface hover:bg-foreground/5 transition-colors w-full text-left font-medium rounded-lg"
+                  >
+                    <span className="material-symbols-outlined text-[16px] text-on-surface-variant">description</span>
+                    Export as Markdown
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => handleExport("json")}
+                    className="flex items-center gap-2 px-3 py-2 text-[12px] text-on-surface hover:bg-foreground/5 transition-colors w-full text-left font-medium rounded-lg"
+                  >
+                    <span className="material-symbols-outlined text-[16px] text-on-surface-variant">data_object</span>
+                    Export as JSON
+                  </button>
+                </div>
+              )}
+            </div>
             <button
               type="button"
-              onClick={() => { useAuthStore.getState().logout(); router.push("/login"); }}
+              onClick={handleLogout}
               className="text-on-surface-variant hover:text-foreground transition-colors font-label-sm text-[13px] flex items-center gap-1"
             >
               <span className="material-symbols-outlined text-[18px]">logout</span>
@@ -1228,7 +1670,7 @@ export default function ChatPage() {
           </div>
           <button
             type="button"
-            onClick={() => { useAuthStore.getState().logout(); router.push("/login"); }}
+            onClick={handleLogout}
             aria-label="Logout"
             title="Logout"
             className="p-2 text-on-surface-variant hover:text-foreground transition-colors"
@@ -1418,6 +1860,48 @@ export default function ChatPage() {
                         <span className="inline-block w-1.5 h-4 rounded-sm bg-foreground/50 animate-pulse ml-0.5 align-middle" />
                       )}
                     </div>
+                  ) : msg.role === "user" && msg._id && editingMessageId === msg._id ? (
+                    <div className="flex flex-col gap-2 min-w-[220px]">
+                      <textarea
+                        value={editDraft}
+                        onChange={(e) => setEditDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && !e.shiftKey) {
+                            e.preventDefault();
+                            void handleEditSubmit(msg);
+                          }
+                          if (e.key === "Escape") {
+                            setEditingMessageId(null);
+                            setEditDraft("");
+                          }
+                        }}
+                        maxLength={20000}
+                        rows={Math.min(6, Math.max(2, editDraft.split("\n").length))}
+                        aria-label="Edit message"
+                        autoFocus
+                        className="w-full bg-transparent text-background placeholder:text-background/60 resize-none outline-none text-[13px] md:text-[14px] leading-relaxed"
+                      />
+                      <div className="flex justify-end gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingMessageId(null);
+                            setEditDraft("");
+                          }}
+                          className="px-2.5 py-1 rounded-lg text-[11px] text-background/70 hover:text-background hover:bg-background/10 transition-colors"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { void handleEditSubmit(msg); }}
+                          disabled={!editDraft.trim() || loading}
+                          className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-background text-foreground hover:bg-background/90 transition-colors disabled:opacity-40"
+                        >
+                          Save &amp; resend
+                        </button>
+                      </div>
+                    </div>
                   ) : (
                     <span className="whitespace-pre-wrap">{msg.content}</span>
                   )}
@@ -1443,20 +1927,51 @@ export default function ChatPage() {
                   </div>
                 )}
 
-                {msg.type !== "image" && (
-                  <button
-                    type="button"
-                    aria-label="Copy message"
-                    title="Copy text"
-                    onClick={() => {
-                      navigator.clipboard.writeText(msg.content);
-                      toast.success("Copied to clipboard");
-                    }}
-                    className="flex items-center mt-1 p-1.5 self-end rounded-md text-foreground/40 hover:text-foreground hover:bg-foreground/5 transition-all"
-                  >
-                    <span className="material-symbols-outlined text-[15px]">content_copy</span>
-                  </button>
-                )}
+                {msg.type !== "image" &&
+                  !(msg.role === "user" && editingMessageId === msg._id) && (
+                    <div className="flex items-center mt-1 self-end gap-0.5">
+                      {msg.role === "user" && msg._id && (
+                        <button
+                          type="button"
+                          aria-label="Edit message"
+                          title="Edit & resend (removes later messages)"
+                          disabled={loading}
+                          onClick={() => {
+                            setEditingMessageId(msg._id!);
+                            setEditDraft(msg.content);
+                          }}
+                          className="flex items-center p-1.5 rounded-md text-foreground/40 hover:text-foreground hover:bg-foreground/5 transition-all disabled:opacity-30"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">edit</span>
+                        </button>
+                      )}
+                      {msg.role === "assistant" && index === messages.length - 1 && chatId && (
+                        <button
+                          type="button"
+                          aria-label="Regenerate response"
+                          title="Regenerate response"
+                          disabled={loading}
+                          onClick={() => { void handleRegenerate(); }}
+                          className="flex items-center gap-1 px-1.5 py-1 rounded-md text-[11px] font-medium text-foreground/50 hover:text-foreground hover:bg-foreground/5 transition-all disabled:opacity-30"
+                        >
+                          <span className="material-symbols-outlined text-[15px]">refresh</span>
+                          Regenerate
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label="Copy message"
+                        title="Copy text"
+                        onClick={() => {
+                          navigator.clipboard.writeText(msg.content);
+                          toast.success("Copied to clipboard");
+                        }}
+                        className="flex items-center p-1.5 rounded-md text-foreground/40 hover:text-foreground hover:bg-foreground/5 transition-all"
+                      >
+                        <span className="material-symbols-outlined text-[15px]">content_copy</span>
+                      </button>
+                    </div>
+                  )}
               </div>
             </div>
           ))}
@@ -1498,18 +2013,20 @@ export default function ChatPage() {
                     {doc.filename}
                   </span>
                   <span className="hidden sm:inline text-[10px] text-on-surface-variant/50 flex-shrink-0">
-                    {doc.chunkCount} chunk{doc.chunkCount === 1 ? "" : "s"}
+                    {doc.status === "processing"
+                      ? "indexing..."
+                      : `${doc.chunkCount} chunk${doc.chunkCount === 1 ? "" : "s"}`}
                   </span>
                   <button
                     type="button"
                     onClick={() => handleDeleteDocument(doc._id)}
-                    disabled={deletingDocumentId === doc._id}
+                    disabled={deletingDocumentId === doc._id || doc.status === "processing"}
                     aria-label={`Remove ${doc.filename}`}
-                    title="Remove document"
+                    title={doc.status === "processing" ? "Indexing in progress..." : "Remove document"}
                     className="p-0.5 -mr-0.5 rounded-full hover:bg-foreground/10 hover:text-foreground transition-colors disabled:opacity-40 flex-shrink-0"
                   >
                     <span className="material-symbols-outlined text-[14px]">
-                      {deletingDocumentId === doc._id ? "hourglass_top" : "close"}
+                      {deletingDocumentId === doc._id || doc.status === "processing" ? "hourglass_top" : "close"}
                     </span>
                   </button>
                 </div>

@@ -1,24 +1,20 @@
 import { Request, Response } from 'express';
-import OpenAI from 'openai';
-import cloudinary from '../config/cloudinary';
-import User from '../models/User';
 import Chat from '../models/Chat';
-
-let _openai: OpenAI | null = null;
-function getClient(): OpenAI | null {
-  if (!process.env.OPENAI_API_KEY) {
-    return null;
-  }
-  if (!_openai) {
-    _openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY });
-  }
-  return _openai;
-}
+import {
+  generateImageForUser,
+  getImageAccessError,
+  getImageClient,
+  ImageGenerationError,
+} from '../services/images';
+import {
+  getJobStatus,
+  isQueueEnabled,
+  queueImageGenerate,
+} from '../services/jobs';
 
 export const generateImage = async (req: Request, res: Response) => {
   try {
-    const client = getClient();
-    if (!client) {
+    if (!getImageClient()) {
       return res.status(503).json({
         success: false,
         message: 'Image generation is coming soon! This feature is not yet available.',
@@ -27,60 +23,70 @@ export const generateImage = async (req: Request, res: Response) => {
 
     const { prompt, size = '1024x1024', quality = 'standard' } = req.body;
 
-    if (!prompt) {
+    if (!prompt || typeof prompt !== 'string' || !prompt.trim()) {
       return res.status(400).json({ success: false, message: 'Please provide a prompt' });
     }
 
     const user = req.user!;
-    const currentEnergy = user.energy ?? 100;
+    const accessError = getImageAccessError(user);
+    if (accessError) {
+      const status = user.subscriptionTier === 'free' ? 403 : 503;
+      return res.status(status).json({ success: false, message: accessError });
+    }
 
-    if (user.subscriptionTier === 'free' && currentEnergy < 10) {
-      return res.status(403).json({
-        success: false,
-        message: 'Neural energy too low. You need at least 10 energy to generate an image.',
+    if (isQueueEnabled()) {
+      const job = await queueImageGenerate({
+        userId: user._id.toString(),
+        prompt: prompt.trim(),
+        size,
+        quality,
       });
-    }
-
-    const response = await client.images.generate({
-      model: "dall-e-3",
-      prompt: prompt,
-      n: 1,
-      size: size as '1024x1024' | '1792x1024' | '1024x1792',
-      quality: quality as 'standard' | 'hd',
-    }).catch(async (err: any) => {
-      if (err.status === 400 && err.message?.includes("does not exist")) {
-        const fallback = await client.images.generate({
-          model: "dall-e-2",
-          prompt: prompt,
-          n: 1,
-          size: size === '1024x1024' || size === '256x256' || size === '512x512' ? size as any : '1024x1024',
+      if (job) {
+        return res.status(202).json({
+          success: true,
+          message: 'Image generation started.',
+          data: { jobId: String(job.id), status: 'queued' },
         });
-        return fallback;
       }
-      throw err;
-    });
-
-    const tempImageUrl = response.data![0].url!;
-
-    const uploadResponse = await cloudinary.uploader.upload(tempImageUrl, {
-      folder: 'Atlas_ai_generations',
-      resource_type: 'image',
-    });
-
-    let newEnergy = currentEnergy;
-    if (user.subscriptionTier === 'free') {
-      const updated = await User.findByIdAndUpdate(
-        user._id,
-        { $inc: { energy: -10 } },
-        { new: true, select: 'energy' }
-      );
-      newEnergy = updated?.energy ?? currentEnergy - 10;
     }
+
+    const result = await generateImageForUser({
+      userId: user._id.toString(),
+      prompt: prompt.trim(),
+      size,
+      quality,
+    });
 
     res.status(200).json({
       success: true,
-      data: uploadResponse.secure_url,
-      energy: newEnergy,
+      data: result.imageUrl,
+      energy: result.energy,
+    });
+  } catch (error: any) {
+    const statusCode =
+      error instanceof ImageGenerationError ? error.statusCode : 500;
+    res.status(statusCode).json({ success: false, message: error.message });
+  }
+};
+
+export const getImageJobStatus = async (req: Request, res: Response) => {
+  try {
+    const jobId = String(req.params.jobId || '');
+    if (!jobId || !/^[A-Za-z0-9_-]+$/.test(jobId)) {
+      return res.status(400).json({ success: false, message: 'Invalid job id.' });
+    }
+    const status = await getJobStatus('image-generate', jobId);
+    if (!status || status.userId !== req.user!.id) {
+      return res.status(404).json({ success: false, message: 'Image job not found.' });
+    }
+    res.status(200).json({
+      success: true,
+      data: {
+        jobId: status.jobId,
+        state: status.state,
+        result: status.result,
+        error: status.failedReason || undefined,
+      },
     });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });

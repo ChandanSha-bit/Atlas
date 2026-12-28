@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { motion } from "framer-motion";
@@ -17,6 +17,10 @@ interface GalleryImage {
   chatTitle: string;
 }
 
+const subscribeNoop = () => () => {};
+const getClientHydrated = () => true;
+const getServerHydrated = () => false;
+
 export default function GalleryPage() {
   const router = useRouter();
   const { user } = useAuthStore();
@@ -24,19 +28,9 @@ export default function GalleryPage() {
   const [loading, setLoading] = useState(true);
   const [selectedImage, setSelectedImage] = useState<GalleryImage | null>(null);
 
-  const [authReady, setAuthReady] = useState(false);
-  useEffect(() => { setAuthReady(true); }, []);
+  const authReady = useSyncExternalStore(subscribeNoop, getClientHydrated, getServerHydrated);
 
-  useEffect(() => {
-    if (!authReady) return;
-    if (!user) {
-      router.push("/login");
-      return;
-    }
-    fetchImages();
-  }, [user, router]);
-
-  const fetchImages = async () => {
+  const fetchImages = useCallback(async () => {
     try {
       const res = await api.get("/images/history");
       setImages(res.data.data);
@@ -45,7 +39,19 @@ export default function GalleryPage() {
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!authReady) return;
+    if (!user) {
+      router.push("/login");
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      void fetchImages();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [authReady, user, router, fetchImages]);
 
   const downloadImage = async (url: string, prompt: string) => {
     try {
@@ -163,6 +169,7 @@ export default function GalleryPage() {
                 variants={item}
                 className="group relative aspect-square rounded-2xl overflow-hidden bg-card border border-border shadow-sm hover:shadow-xl transition-all duration-300 cursor-pointer"
               >
+                {/* eslint-disable-next-line @next/next/no-img-element -- remote generated images with varied dimensions */}
                 <img
                   src={img.imageUrl}
                   alt={img.prompt}
@@ -228,6 +235,7 @@ export default function GalleryPage() {
                 </button>
               </div>
             </div>
+            {/* eslint-disable-next-line @next/next/no-img-element -- remote generated images with varied dimensions */}
             <img
               src={selectedImage.imageUrl}
               alt={selectedImage.prompt}

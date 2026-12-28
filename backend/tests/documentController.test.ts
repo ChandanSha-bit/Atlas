@@ -1,5 +1,7 @@
 import { describe, it, expect, mock, beforeEach, beforeAll } from 'bun:test';
 
+process.env.DISABLE_QUEUES = 'true';
+
 const USER_ID = '507f1f77bcf86cd799439011';
 const CHAT_ID = '507f1f77bcf86cd799439012';
 const DOC_ID = '507f1f77bcf86cd799439013';

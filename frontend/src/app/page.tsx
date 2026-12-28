@@ -2,8 +2,8 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from "framer-motion";
-import { useState, useRef, useEffect } from "react";
+import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, type MotionValue } from "framer-motion";
+import { useState, useRef } from "react";
 
 export default function Home() {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
@@ -247,7 +247,7 @@ export default function Home() {
                   {[...Array(9)].map((_, i) => {
                     const barPos = i / 8;
                     return (
-                      <Bar key={i} index={i} springX={springX} pos={barPos} />
+                      <Bar key={i} springX={springX} pos={barPos} />
                     );
                   })}
                 </div>
@@ -391,7 +391,7 @@ export default function Home() {
           </div>
           <h2 className="text-5xl md:text-7xl text-foreground mb-10 tracking-tighter font-medium leading-tight">The Philosophy</h2>
           <p className="text-xl md:text-2xl text-foreground/60 leading-relaxed mb-12 max-w-3xl mx-auto font-light italic font-serif">
-            "Technology should feel like a breath of fresh air, not a storm of noise."
+            &ldquo;Technology should feel like a breath of fresh air, not a storm of noise.&rdquo;
           </p>
           <div className="flex justify-center pt-8 border-t border-border/5">
              <Link href="/register" className="text-[10px] uppercase tracking-[0.5em] font-bold text-amber-600 flex items-center gap-4 group">
@@ -468,7 +468,7 @@ function InfiniteTypewriter({ text, isSerif = false }: { text: string, isSerif?:
 }
 
 // SUB-COMPONENT FOR THE MAGNETIC BAR
-function Bar({ index, springX, pos }: { index: number, springX: any, pos: number }) {
+function Bar({ springX, pos }: { springX: MotionValue<number>, pos: number }) {
   const height = useTransform(springX, (val: number) => {
     const distance = Math.abs(val - pos);
     const scale = Math.max(0, 1 - distance * 3);

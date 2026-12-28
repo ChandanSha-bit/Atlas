@@ -1,14 +1,14 @@
 import nodemailer from 'nodemailer';
 import logger from './logger';
 
-interface SendEmailOptions {
+export interface SendEmailOptions {
   email: string;
   subject: string;
   message: string;
   html?: string;
 }
 
-const sendEmail = async (options: SendEmailOptions) => {
+export const sendEmailDirect = async (options: SendEmailOptions) => {
   const transporter = nodemailer.createTransport({
     service: 'gmail',
     auth: {
@@ -29,4 +29,5 @@ const sendEmail = async (options: SendEmailOptions) => {
   logger.info(`Email sent to ${options.email}: ${info.messageId}`);
 };
 
+const sendEmail = sendEmailDirect;
 export default sendEmail;

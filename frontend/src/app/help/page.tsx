@@ -21,7 +21,7 @@ export default function HelpPage() {
             <div className="space-y-6">
               <div>
                 <h3 className="font-label-md text-label-md text-on-surface mb-2">How do I reset my password?</h3>
-                <p className="font-body-md text-body-md text-on-surface-variant leading-relaxed">You can reset your password by clicking on the "Forgot password?" link on the login page. We will send you an email with instructions to create a new one.</p>
+                <p className="font-body-md text-body-md text-on-surface-variant leading-relaxed">You can reset your password by clicking on the &quot;Forgot password?&quot; link on the login page. We will send you an email with instructions to create a new one.</p>
               </div>
               <div>
                 <h3 className="font-label-md text-label-md text-on-surface mb-2">Are my conversations private?</h3>
@@ -33,7 +33,7 @@ export default function HelpPage() {
               </div>
               <div>
                 <h3 className="font-label-md text-label-md text-on-surface mb-2">How do I upgrade my account?</h3>
-                <p className="font-body-md text-body-md text-on-surface-variant leading-relaxed">Click the "Upgrade Pro" button located at the bottom of the left sidebar to view our premium tiers and unlock advanced AI capabilities.</p>
+                <p className="font-body-md text-body-md text-on-surface-variant leading-relaxed">Click the &quot;Upgrade Pro&quot; button located at the bottom of the left sidebar to view our premium tiers and unlock advanced AI capabilities.</p>
               </div>
             </div>
           </section>

@@ -36,11 +36,16 @@ export const updatePassword = async (req: Request, res: Response) => {
     }
 
     user!.password = newPassword;
+    user!.refreshTokenHash = undefined;
+    user!.refreshTokenExpire = undefined;
     await user!.save();
 
     await delCache(`user:${req.user!.id}`);
 
-    res.status(200).json({ success: true, message: 'Password updated successfully' });
+    res.status(200).json({
+      success: true,
+      message: 'Password updated successfully. Please log in again on other devices.',
+    });
   } catch (error: any) {
     res.status(500).json({ success: false, message: error.message });
   }

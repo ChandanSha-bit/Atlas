@@ -3,10 +3,14 @@
 import Link from "next/link";
 import Image from "next/image";
 import { motion, useMotionValue, useSpring, useTransform } from "framer-motion";
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
+
+const subscribeNoop = () => () => {};
+const getClientHydrated = () => true;
+const getServerHydrated = () => false;
 
 export default function NotFound() {
-  const [mounted, setMounted] = useState(false);
+  const mounted = useSyncExternalStore(subscribeNoop, getClientHydrated, getServerHydrated);
   const mouseX = useMotionValue(0);
   const mouseY = useMotionValue(0);
 
@@ -14,7 +18,6 @@ export default function NotFound() {
   const springY = useSpring(mouseY, { stiffness: 20, damping: 30 });
 
   useEffect(() => {
-    setMounted(true);
     const handleMove = (e: MouseEvent) => {
       // Very subtle sensitivity for professional feel
       mouseX.set((e.clientX / window.innerWidth) - 0.5);
