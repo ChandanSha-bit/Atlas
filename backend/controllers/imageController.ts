@@ -98,7 +98,7 @@ export const getImageHistory = async (req: Request, res: Response) => {
   try {
     const chats = await Chat.find(
       { user: req.user!.id, 'messages.type': 'image' },
-      { title: 1, 'messages.$': 1, lastActive: 1 }
+      { title: 1, messages: 1, lastActive: 1 }
     ).sort({ lastActive: -1 });
 
     const images = chats
